@@ -132,4 +132,24 @@ describe('game socket integration (Phase 2: round setup + personalized hands vie
     const error = await errorPromise;
     expect(error.code).toBeTypeOf('string');
   });
+
+  it('starts the handcuff ruleset straight into round_active when the host picks it without chance cards', async () => {
+    const a = connect();
+    const b = connect();
+    await Promise.all([waitOnce(a, 'connect'), waitOnce(b, 'connect')]);
+
+    a.emit('room:create', { name: 'Alice' });
+    const joinedA = await waitOnce<{ room: { code: string } }>(a, 'room:joined');
+    b.emit('room:join', { code: joinedA.room.code, name: 'Bob' });
+    await waitOnce(b, 'room:joined');
+
+    type GameStatePayload = { phase: string; ruleOptions: { ruleset: string }; players: readonly { cuffs: { locked: unknown[] } | null }[] };
+    const gameStatePromise = waitOnce<GameStatePayload>(b, 'game:state');
+    a.emit('game:start', { options: { ruleset: 'cuffs', chanceCards: false, fiveCuffs: false } });
+    const gameState = await gameStatePromise;
+
+    expect(gameState.ruleOptions.ruleset).toBe('cuffs');
+    expect(gameState.phase).toBe('round_active');
+    expect(gameState.players.every((p) => p.cuffs?.locked.length === 4)).toBe(true);
+  });
 });

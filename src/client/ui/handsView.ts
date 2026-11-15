@@ -8,14 +8,23 @@
  */
 
 import type { HandsView, PlayerHandView } from '../../shared/game/handsView.js';
+import type { Ruleset } from '../../shared/types.js';
 import { cardArtSvg } from './cardArt.js';
 import { showBluffToast } from './bluffToast.js';
 
 /** playerId -> 直前に描画したflippedCount。新規めくりの検出にだけ使う。 */
 const lastFlippedCounts = new Map<string, number>();
 
-const CHANCE_FLIP_MESSAGE = 'チャンス!次のカードをめくってセーフだったら刑期を2年減らせる!';
-const CHANCE_PENDING_MESSAGE = '次のカードをめくったら刑期を2年減らせる…!';
+const CHANCE_MESSAGES: Readonly<Record<Ruleset, { readonly flip: string; readonly pending: string }>> = {
+  classic: {
+    flip: 'チャンス!次のカードをめくってセーフだったら刑期を2年減らせる!',
+    pending: '次のカードをめくったら刑期を2年減らせる…!',
+  },
+  cuffs: {
+    flip: 'チャンス!次のカードがセーフなら手錠解除カードを1枚めくれる!',
+    pending: '次のカードがセーフなら手錠が外れるかも…!',
+  },
+};
 
 function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
   return names.get(playerId) ?? '(不明なプレイヤー)';
@@ -46,7 +55,7 @@ interface RenderedSeat {
   readonly justRevealedLucky: boolean;
 }
 
-function renderSeat(hand: PlayerHandView, isSelf: boolean, names: ReadonlyMap<string, string>): RenderedSeat {
+function renderSeat(hand: PlayerHandView, isSelf: boolean, names: ReadonlyMap<string, string>, ruleset: Ruleset): RenderedSeat {
   const seatEl = document.createElement('div');
   seatEl.className = `table-seat${isSelf ? ' you' : ''}`;
   seatEl.dataset.playerId = hand.playerId;
@@ -69,7 +78,7 @@ function renderSeat(hand: PlayerHandView, isSelf: boolean, names: ReadonlyMap<st
   if (hand.luckyBonusPending) {
     const chanceNote = document.createElement('div');
     chanceNote.className = 'meeple-bubble meeple-bubble--pending';
-    chanceNote.textContent = CHANCE_PENDING_MESSAGE;
+    chanceNote.textContent = CHANCE_MESSAGES[ruleset].pending;
     meepleWrap.appendChild(chanceNote);
   }
 
@@ -103,7 +112,13 @@ function renderSeat(hand: PlayerHandView, isSelf: boolean, names: ReadonlyMap<st
   return { el: seatEl, justRevealedLucky };
 }
 
-export function renderHandsView(container: HTMLElement, view: HandsView, selfPlayerId: string, names: ReadonlyMap<string, string>): void {
+export function renderHandsView(
+  container: HTMLElement,
+  view: HandsView,
+  selfPlayerId: string,
+  names: ReadonlyMap<string, string>,
+  ruleset: Ruleset,
+): void {
   container.innerHTML = '';
   container.className = 'table-circle';
 
@@ -112,7 +127,7 @@ export function renderHandsView(container: HTMLElement, view: HandsView, selfPla
 
   view.hands.forEach((hand, i) => {
     const isSelf = hand.playerId === selfPlayerId;
-    const { el: seatEl, justRevealedLucky } = renderSeat(hand, isSelf, names);
+    const { el: seatEl, justRevealedLucky } = renderSeat(hand, isSelf, names, ruleset);
 
     const offset = selfIndex === -1 ? i : i - selfIndex;
     const angle = -Math.PI / 2 + (2 * Math.PI * offset) / n;
@@ -125,7 +140,7 @@ export function renderHandsView(container: HTMLElement, view: HandsView, selfPla
 
     // トーストはseatElがDOMに追加された後でないと座席位置を取得できない。
     if (justRevealedLucky) {
-      showBluffToast(hand.playerId, CHANCE_FLIP_MESSAGE);
+      showBluffToast(hand.playerId, CHANCE_MESSAGES[ruleset].flip);
     }
   });
 }

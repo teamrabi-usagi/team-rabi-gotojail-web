@@ -3,10 +3,11 @@
  * 典拠: docs/RULE_SPEC.md。
  */
 
-import type { Card, NeighborDirection } from '../types.js';
+import type { Card, NeighborDirection, RuleOptions } from '../types.js';
 import type { PlayerTokens } from '../rules/tokens.js';
 import type { PlayerRoundProgress } from '../rules/flip.js';
 import type { GuardEventDeckState } from '../rules/guardEventDeck.js';
+import type { CuffLocation, PlayerCuffState, ReleaseDeckState, ReleaseDrawOutcome } from '../rules/cuffs.js';
 
 export const TOTAL_ROUNDS = 4;
 export const STARTING_ZONE1 = 25;
@@ -18,7 +19,10 @@ export interface PlayerGameState {
   readonly playerId: string;
   /** 座席(0..n-1)。ゲーム全体で固定。 */
   readonly seat: number;
+  /** classicのみ意味を持つ。cuffsでは初期値のまま使わない。 */
   tokens: PlayerTokens;
+  /** cuffsのみ。classicではnull。 */
+  cuffs: PlayerCuffState | null;
   /** このプレイヤー自身に配られ、安全側ソート済みの7枚(ラッキー挿入前)。 */
   mainSeven: readonly Card[];
   /** このプレイヤーの手札に挿入するラッキーカードの位置。持ち主(別のプレイヤー)が決める。 */
@@ -43,10 +47,32 @@ export interface RoundResolvedPlayerSummary {
   readonly busted: boolean;
 }
 
+/** cuffsのラウンド終了時に、①または②に該当したプレイヤー1人分の解除カードドロー結果。 */
+export interface CuffRoundDraw {
+  readonly playerId: string;
+  readonly drawn: CuffLocation | null;
+  readonly outcome: ReleaseDrawOutcome;
+  readonly exchangedFor: CuffLocation | null;
+  readonly released: readonly CuffLocation[];
+}
+
+export interface CuffRoundResult {
+  /** ①「残り最少」に該当した生存者(同数なら全員)。 */
+  readonly leastRemainingIds: readonly string[];
+  /** ②「捨て最多」に該当した生存者(同数なら全員)。 */
+  readonly mostDiscardedIds: readonly string[];
+  readonly draws: readonly CuffRoundDraw[];
+  /** チャンスカード経由で最後の手錠が外れ、ラウンド途中でゲームが終わった場合のみtrue(ドローは行わない)。 */
+  readonly endedByChance: boolean;
+}
+
 export interface RoundResolvedSummary {
   readonly roundNo: number;
   readonly players: readonly RoundResolvedPlayerSummary[];
+  /** classic: ラウンド勝者。cuffs: ①∪②の該当者(ドローした人)。 */
   readonly roundWinnerIds: readonly string[];
+  /** cuffsのみ。classicではnull。 */
+  readonly cuffResult: CuffRoundResult | null;
   readonly potBeforeSettlement: number;
   readonly bustOrder: readonly string[];
   readonly potCarryOver: number;
@@ -72,7 +98,11 @@ export interface PendingGuardEvent {
 export interface GameState {
   /** 座席順のplayerId配列(index=seat)。ゲーム全体で固定。 */
   readonly playerOrder: readonly string[];
+  /** ゲーム開始時に決まり、以後変わらない。古いsnapshotには無いため、復元時にCLASSIC_RULESで補う。 */
+  readonly ruleOptions: RuleOptions;
   players: Record<string, PlayerGameState>;
+  /** cuffsのみ。classicではnull。 */
+  releaseDeck: ReleaseDeckState | null;
   /** 1始まり。createGameState直後は1。 */
   roundNo: number;
   phase: RoundPhase;

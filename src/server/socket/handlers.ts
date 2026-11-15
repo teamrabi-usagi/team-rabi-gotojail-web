@@ -148,14 +148,14 @@ export function registerSocketHandlers(
       await broadcastRoomState(io, store, persist, left.room);
     });
 
-    socket.on('game:start', async () => {
+    socket.on('game:start', async (payload) => {
       const binding = store.getBySocket(socket.id);
       if (binding === null) {
         socket.emit('game:error', NOT_IN_ROOM_ERROR);
         return;
       }
 
-      const result = gameManager.startGame(binding.room, binding.player.id);
+      const result = gameManager.startGame(binding.room, binding.player.id, payload?.options);
       if (!result.ok) {
         socket.emit('game:error', { code: result.code, message: result.message });
         return;
@@ -209,6 +209,9 @@ export function registerSocketHandlers(
         return;
       }
 
+      if (result.chanceDraw !== null) {
+        io.to(binding.room.code).emit('game:chance:resolved', result.chanceDraw);
+      }
       if (result.guardEvent !== null) {
         io.to(binding.room.code).emit('game:guardEvent:triggered', result.guardEvent);
       }

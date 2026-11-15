@@ -2,7 +2,68 @@
  * ロビー画面の描画(接続・ルーム作成/参加/退出)。Phase 1の範囲。
  */
 
-import type { PublicRoomState } from '../../shared/types.js';
+import { CLASSIC_RULES, type PublicRoomState, type RuleOptions } from '../../shared/types.js';
+
+/** ホストが待合室で選んでいるルール。room:stateのたびに画面が作り直されても選択を保つため、モジュールに置く。 */
+let selectedRules: RuleOptions = CLASSIC_RULES;
+
+function buildRuleSelector(): HTMLElement {
+  const panel = document.createElement('div');
+  panel.className = 'panel rule-selector';
+
+  const heading = document.createElement('div');
+  heading.className = 'rule-selector-heading';
+  heading.textContent = 'ルールを選ぶ';
+  panel.appendChild(heading);
+
+  // ルールセットを切り替えたらオプション欄の有無が変わるので、パネルごと作り直す。
+  const rerender = (): void => {
+    panel.replaceWith(buildRuleSelector());
+  };
+
+  const addRadio = (label: string, description: string, ruleset: RuleOptions['ruleset']): void => {
+    const row = document.createElement('label');
+    row.className = 'rule-option';
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'ruleset';
+    input.checked = selectedRules.ruleset === ruleset;
+    input.addEventListener('change', () => {
+      selectedRules = ruleset === 'classic' ? CLASSIC_RULES : { ruleset: 'cuffs', chanceCards: false, fiveCuffs: false };
+      rerender();
+    });
+    row.appendChild(input);
+    const text = document.createElement('span');
+    text.innerHTML = `<b>${label}</b><br><small>${description}</small>`;
+    row.appendChild(text);
+    panel.appendChild(row);
+  };
+
+  addRadio('刑期トークン(従来ルール)', '刑期①を先に0にした人の勝ち。最大4ラウンド。', 'classic');
+  addRadio('手錠ルール(ver5試作)', '囚人カードの手錠を先に全部外した人の勝ち。ラウンド数の上限なし。', 'cuffs');
+
+  if (selectedRules.ruleset === 'cuffs') {
+    const addCheckbox = (label: string, key: 'chanceCards' | 'fiveCuffs'): void => {
+      const row = document.createElement('label');
+      row.className = 'rule-option rule-option--sub';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = selectedRules[key];
+      input.addEventListener('change', () => {
+        selectedRules = { ...selectedRules, [key]: input.checked };
+      });
+      row.appendChild(input);
+      const text = document.createElement('span');
+      text.textContent = label;
+      row.appendChild(text);
+      panel.appendChild(row);
+    };
+    addCheckbox('オプションA: チャンスカードを入れる', 'chanceCards');
+    addCheckbox('オプションB: 手錠を5つにする(首を追加・長め)', 'fiveCuffs');
+  }
+
+  return panel;
+}
 
 export interface LobbyFormCallbacks {
   readonly onCreate: (name: string) => void;
@@ -82,7 +143,7 @@ export function renderReconnecting(container: HTMLElement): void {
 
 export interface WaitingRoomCallbacks {
   readonly onLeave: () => void;
-  readonly onStart: () => void;
+  readonly onStart: (options: RuleOptions) => void;
 }
 
 export function renderWaitingRoom(
@@ -139,11 +200,13 @@ export function renderWaitingRoom(
 
   const self = room.players.find((p) => p.id === selfPlayerId);
   if (self?.isHost === true) {
+    container.appendChild(buildRuleSelector());
+
     const startButton = document.createElement('button');
     startButton.textContent = 'ゲームを開始する';
     startButton.disabled = room.players.length < room.minPlayers;
     startButton.addEventListener('click', () => {
-      callbacks.onStart();
+      callbacks.onStart(selectedRules);
     });
     container.appendChild(startButton);
   }

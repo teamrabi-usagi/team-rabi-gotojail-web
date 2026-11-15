@@ -6,7 +6,7 @@
  * ルールそのものはengine.tsから動かさない。
  */
 
-import type { Rng } from '../../shared/types.js';
+import { CLASSIC_RULES, normalizeRuleOptions, type Rng } from '../../shared/types.js';
 import {
   createGameState,
   flipCard,
@@ -50,11 +50,22 @@ export class GameManager {
     if (this.games.has(code)) {
       return;
     }
+    // ルール選択を導入する前に保存されたsnapshotにはruleOptions/cuffs/releaseDeckが無い。classicとして補う。
+    const legacy = state as Partial<GameState>;
+    if (legacy.ruleOptions === undefined) {
+      Object.assign(state, { ruleOptions: CLASSIC_RULES, releaseDeck: null });
+      for (const id of state.playerOrder) {
+        const player = state.players[id];
+        if (player !== undefined && player.cuffs === undefined) {
+          player.cuffs = null;
+        }
+      }
+    }
     this.games.set(code, state);
   }
 
-  /** ゲーム開始。hostのみ・lobby中のみ・2〜5人のみ・二重開始不可。 */
-  startGame(room: Room, requestingPlayerId: string): StoreResult<GameState> {
+  /** ゲーム開始。hostのみ・lobby中のみ・2〜5人のみ・二重開始不可。`rawOptions`は未検証のクライアント入力。 */
+  startGame(room: Room, requestingPlayerId: string, rawOptions?: unknown, now: number = Date.now()): StoreResult<GameState> {
     if (room.status !== 'lobby') {
       return fail('INVALID_PHASE', 'このルームはすでに開始しているか終了しています');
     }
@@ -69,7 +80,7 @@ export class GameManager {
     }
 
     const playerIds = room.players.map((p) => p.id);
-    const state = createGameState(playerIds, this.rng);
+    const state = createGameState(playerIds, this.rng, normalizeRuleOptions(rawOptions), now);
 
     this.games.set(room.code, state);
     room.status = 'playing';

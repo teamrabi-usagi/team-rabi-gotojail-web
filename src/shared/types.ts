@@ -28,6 +28,40 @@ export interface Card {
 /** 隣人の方向。看守イベントで「右隣/左隣のプレイヤーについて答える」の指定に使う。 */
 export type NeighborDirection = 'left' | 'right';
 
+/**
+ * ルールセット。
+ * - classic: 刑期トークン+座(アンティ)の従来ルール(docs/RULE_SPEC.md §1〜§13)。
+ * - cuffs: 手錠ルール(Notion ver5-draft、docs/RULE_SPEC.md §14)。
+ */
+export type Ruleset = 'classic' | 'cuffs';
+
+export interface RuleOptions {
+  readonly ruleset: Ruleset;
+  /** cuffsのみ有効(オプションA)。classicでは常にチャンスカードあり。 */
+  readonly chanceCards: boolean;
+  /** cuffsのみ有効(オプションB)。trueなら首を加えた手錠5つ。 */
+  readonly fiveCuffs: boolean;
+}
+
+export const CLASSIC_RULES: RuleOptions = { ruleset: 'classic', chanceCards: true, fiveCuffs: false };
+
+/** クライアントから来た値を検証し、不正・欠落ならclassicに倒す。 */
+export function normalizeRuleOptions(raw: unknown): RuleOptions {
+  if (typeof raw !== 'object' || raw === null) {
+    return CLASSIC_RULES;
+  }
+  const r = raw as Record<string, unknown>;
+  if (r.ruleset !== 'cuffs') {
+    return CLASSIC_RULES;
+  }
+  return { ruleset: 'cuffs', chanceCards: r.chanceCards === true, fiveCuffs: r.fiveCuffs === true };
+}
+
+/** このルールでチャンスカードを使うか(round_setupの挿入フェーズを挟むか)。 */
+export function usesChanceCards(options: RuleOptions): boolean {
+  return options.ruleset === 'classic' || options.chanceCards;
+}
+
 // ---------------------------------------------------------------------------
 // ルーム / プレイヤー（Phase 1の範囲）
 // ---------------------------------------------------------------------------
@@ -63,6 +97,7 @@ export interface SelfIdentity {
 import type { PublicGameState } from './game/publicState.js';
 import type { HandsView } from './game/handsView.js';
 import type { RoundResolvedSummary } from './game/state.js';
+import type { CuffLocation, ReleaseDrawOutcome } from './rules/cuffs.js';
 
 export interface ChatMessage {
   readonly id: string;
@@ -81,7 +116,7 @@ export interface ClientToServerEvents {
   'room:reconnect': (payload: { code: string; reconnectToken: string }) => void;
   'room:leave': () => void;
   /** hostのみ。lobby中の2〜5人roomでゲームを開始する。 */
-  'game:start': () => void;
+  'game:start': (payload?: { options?: RuleOptions }) => void;
   /** 座席iの持ち主が、自分のラッキーカードを座席(i+1)%nの手札に挿入する位置を選ぶ。 */
   'game:luckyPlacement:submit': (payload: { position: number }) => void;
   /** 自分の手札の次の1枚をめくる。手番の順序はない。 */
@@ -109,7 +144,18 @@ export interface GuardEventResolvedPayload {
   readonly message: string;
 }
 
+/** 手錠ルール+チャンスカードで、チャンスの次の札がセーフだった瞬間の解除カードドロー。 */
+export interface ChanceDrawPayload {
+  readonly playerId: string;
+  /** 引いた部位(cuffs.tsのCuffLocation)。山札・捨て札ともに空ならnull。 */
+  readonly drawn: CuffLocation | null;
+  readonly outcome: ReleaseDrawOutcome;
+  readonly released: readonly CuffLocation[];
+}
+
 export interface ServerToClientEvents {
+  /** ルーム全員へ。手錠ルール+チャンスカードで、チャンス効果の解除カードドローが起きた公開イベント。 */
+  'game:chance:resolved': (payload: ChanceDrawPayload) => void;
   /** 本人のみ。SelfIdentity を含むため broadcast 禁止。 */
   'room:joined': (payload: { self: SelfIdentity; room: PublicRoomState }) => void;
   /** ルーム全員へ。公開情報のみ。 */

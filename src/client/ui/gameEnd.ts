@@ -1,5 +1,5 @@
 /**
- * ゲーム終了演出。4ラウンド終了後、ワースト(残り刑期が多い順)からベストへ、
+ * ゲーム終了演出。ゲーム終了後、ワースト(残り刑期・残り手錠が多い順)からベストへ、
  * 1人ずつ判決を言い渡すようにCSSアニメーションで順番に明かし、最後に勝者を
  * 紙吹雪(にんじん)付きで祝う。`game_end`フェーズに入った瞬間に1度だけ構築される
  * (main.tsがgame:endedを受けてのみ再描画をトリガーするため、演出の途中で
@@ -14,21 +14,27 @@ function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
 
 interface StandingRow {
   readonly playerId: string;
-  readonly zone1: number;
+  /** 少ないほど良い値。classicは残り刑期①、手錠ルールは残っている手錠の数。 */
+  readonly score: number;
   readonly rank: number;
 }
 
+function scoreOf(p: PublicGameState['players'][number]): number {
+  return p.cuffs !== null ? p.cuffs.locked.length : p.zone1;
+}
+
 function computeStandings(players: PublicGameState['players']): StandingRow[] {
-  const sorted = [...players].sort((a, b) => a.zone1 - b.zone1);
+  const sorted = [...players].sort((a, b) => scoreOf(a) - scoreOf(b));
   const rows: StandingRow[] = [];
   let rank = 0;
-  let lastZone1: number | null = null;
+  let lastScore: number | null = null;
   sorted.forEach((p, idx) => {
-    if (lastZone1 === null || p.zone1 !== lastZone1) {
+    const score = scoreOf(p);
+    if (lastScore === null || score !== lastScore) {
       rank = idx + 1;
-      lastZone1 = p.zone1;
+      lastScore = score;
     }
-    rows.push({ playerId: p.playerId, zone1: p.zone1, rank });
+    rows.push({ playerId: p.playerId, score, rank });
   });
   return rows;
 }
@@ -93,7 +99,7 @@ export function renderGameEnd(
 
     const zoneEl = document.createElement('span');
     zoneEl.className = 'standing-zone1';
-    zoneEl.textContent = `残り刑期①${row.zone1}`;
+    zoneEl.textContent = gameState.ruleOptions.ruleset === 'cuffs' ? `残り手錠${row.score}個` : `残り刑期①${row.score}`;
     rowEl.appendChild(zoneEl);
 
     list.appendChild(rowEl);

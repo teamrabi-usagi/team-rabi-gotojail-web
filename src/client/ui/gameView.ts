@@ -1,5 +1,5 @@
 /**
- * ゲーム画面の描画(round/pot/刑期トークンのヘッダー + round_setup/round_activeの内容)。
+ * ゲーム画面の描画(round/pot/刑期トークン(手錠ルールでは手錠)のヘッダー + round_setup/round_activeの内容)。
  */
 
 import type { PublicGameState } from '../../shared/game/publicState.js';
@@ -9,6 +9,8 @@ import { renderHandsView } from './handsView.js';
 import { renderLuckyPlacement, renderWaitingForOthersLuckyPlacement, type LuckyPlacementCallbacks } from './luckyPlacement.js';
 import { renderChat, type ChatCallbacks, type ChatTarget } from './chat.js';
 import { renderGameEnd } from './gameEnd.js';
+import { usesChanceCards } from '../../shared/types.js';
+import { CUFF_LOCATION_LABELS, cuffLocationsFor } from '../../shared/rules/cuffs.js';
 
 export interface GameViewCallbacks extends LuckyPlacementCallbacks, ChatCallbacks {
   readonly onFlip: () => void;
@@ -57,13 +59,15 @@ export function renderGameView(
 
   const phaseStepper = document.createElement('div');
   phaseStepper.className = 'phase-stepper';
-  for (const phase of PHASE_ORDER) {
+  // チャンスカードを使わないルールには挿入フェーズが無い。
+  const phases = usesChanceCards(gameState.ruleOptions) ? PHASE_ORDER : PHASE_ORDER.filter((p) => p !== 'round_setup');
+  phases.forEach((phase, i) => {
     const isActive = phase === gameState.phase;
     const step = document.createElement('div');
     step.className = `phase-step${isActive ? ` phase-step--active phase-badge--${phase}${phaseChanged ? ' phase-badge--flash' : ''}` : ''}`;
-    step.textContent = PHASE_LABELS[phase];
+    step.textContent = phases === PHASE_ORDER ? PHASE_LABELS[phase] : `${'①②③④'[i]}${PHASE_LABELS[phase].slice(1)}`;
     phaseStepper.appendChild(step);
-  }
+  });
   container.appendChild(phaseStepper);
 
   if (log.winnerIds !== null) {
@@ -75,11 +79,16 @@ export function renderGameView(
   header.className = 'panel game-header';
 
   const roundLabel = document.createElement('div');
-  roundLabel.textContent = `ラウンド ${gameState.roundNo} / ${gameState.totalRounds}`;
+  roundLabel.textContent =
+    gameState.totalRounds === null ? `ラウンド ${gameState.roundNo}` : `ラウンド ${gameState.roundNo} / ${gameState.totalRounds}`;
   header.appendChild(roundLabel);
 
+  const isCuffs = gameState.ruleOptions.ruleset === 'cuffs';
   const potLabel = document.createElement('div');
-  potLabel.textContent = `座: ${gameState.pot}個`;
+  potLabel.textContent =
+    isCuffs && gameState.releaseDeck !== null
+      ? `手錠解除カード: 山札${gameState.releaseDeck.drawPile}枚 / 捨て札${gameState.releaseDeck.discardPile}枚`
+      : `座: ${gameState.pot}個`;
   header.appendChild(potLabel);
 
   if (gameState.roundEndsAt !== null) {
@@ -101,8 +110,30 @@ export function renderGameView(
     const span = document.createElement('span');
     span.className = isSelf ? 'you' : '';
     const label = isSelf ? 'あなた' : nameFor(names, p.playerId);
-    span.textContent = `${label}(囚人${p.seat + 1}番): 残り刑期①${p.zone1} / 自由②${p.zone2}`;
-    li.appendChild(span);
+    if (p.cuffs !== null) {
+      const all = cuffLocationsFor(gameState.ruleOptions.fiveCuffs);
+      span.textContent = `${label}(囚人${p.seat + 1}番): 手錠 残り${p.cuffs.locked.length}/${all.length}`;
+      li.appendChild(span);
+      const cuffsEl = document.createElement('span');
+      cuffsEl.className = 'cuff-list';
+      for (const location of all) {
+        const chip = document.createElement('span');
+        const locked = p.cuffs.locked.includes(location);
+        chip.className = `cuff-chip${locked ? ' cuff-chip--locked' : ' cuff-chip--open'}`;
+        chip.textContent = `${locked ? '🔒' : '🔓'}${CUFF_LOCATION_LABELS[location]}`;
+        cuffsEl.appendChild(chip);
+      }
+      if (p.cuffs.held.length > 0) {
+        const held = document.createElement('span');
+        held.className = 'cuff-chip cuff-chip--held';
+        held.textContent = `ダブり札${p.cuffs.held.length}枚`;
+        cuffsEl.appendChild(held);
+      }
+      li.appendChild(cuffsEl);
+    } else {
+      span.textContent = `${label}(囚人${p.seat + 1}番): 残り刑期①${p.zone1} / 自由②${p.zone2}`;
+      li.appendChild(span);
+    }
     tokensList.appendChild(li);
   }
   header.appendChild(tokensList);
@@ -214,7 +245,7 @@ export function renderGameView(
   }
 
   const handsContainer = document.createElement('div');
-  renderHandsView(handsContainer, handsView, selfPlayerId, names);
+  renderHandsView(handsContainer, handsView, selfPlayerId, names, gameState.ruleOptions.ruleset);
   container.appendChild(handsContainer);
 
   if (log.roundSummaries.length > 0) {
@@ -223,7 +254,10 @@ export function renderGameView(
     for (const r of log.roundSummaries.slice(-1)) {
       const line = document.createElement('div');
       const winnerNames = r.roundWinnerIds.map((id) => (id === selfPlayerId ? 'あなた' : nameFor(names, id))).join(', ');
-      line.textContent = `ラウンド${r.roundNo}終了。ラウンド勝者: ${winnerNames || 'なし'} / 座の持ち越し: ${r.potCarryOver}個`;
+      line.textContent =
+        r.cuffResult !== null
+          ? `ラウンド${r.roundNo}終了。手錠解除カードを引いた人: ${winnerNames || 'なし'}`
+          : `ラウンド${r.roundNo}終了。ラウンド勝者: ${winnerNames || 'なし'} / 座の持ち越し: ${r.potCarryOver}個`;
       eventLog.appendChild(line);
     }
     container.appendChild(eventLog);

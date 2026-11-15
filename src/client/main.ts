@@ -11,6 +11,7 @@ import { renderLobbyForm, renderReconnecting, renderWaitingRoom } from './ui/lob
 import { renderGameView } from './ui/gameView.js';
 import { showBluffToast } from './ui/bluffToast.js';
 import { showRoundJudge } from './ui/roundJudge.js';
+import { CUFF_LOCATION_LABELS } from '../shared/rules/cuffs.js';
 
 const appRoot = document.getElementById('app');
 if (appRoot === null) {
@@ -59,8 +60,8 @@ function showWaitingRoom(): void {
       currentRoom = null;
       showLobbyForm(null);
     },
-    onStart: () => {
-      socket.emit('game:start');
+    onStart: (options) => {
+      socket.emit('game:start', { options });
     },
   });
 }
@@ -153,6 +154,18 @@ socket.on('game:ended', (payload) => {
 
 socket.on('chat:message', (message) => {
   showBluffToast(message.playerId, message.text);
+});
+
+socket.on('game:chance:resolved', (payload) => {
+  const released = payload.released.map((l) => CUFF_LOCATION_LABELS[l]).join('・');
+  const drawn = payload.drawn !== null ? CUFF_LOCATION_LABELS[payload.drawn] : null;
+  const message =
+    payload.outcome === 'unlocked'
+      ? `チャンス成功!${released}の手錠が外れた!`
+      : payload.outcome === 'deckEmpty'
+        ? `解除カードが尽きていたので、${released}の手錠を外した!`
+        : `チャンス…でも${drawn ?? ''}はもう外れていた(捨て札へ)`;
+  showBluffToast(payload.playerId, message);
 });
 
 socket.on('game:guardEvent:resolved', (payload) => {

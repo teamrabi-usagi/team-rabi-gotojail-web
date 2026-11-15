@@ -3,7 +3,8 @@
  * カード種別データ(自分/他人の手札の内容)は一切含めない -- それは handsView.ts の責務。
  */
 
-import type { NeighborDirection } from '../types.js';
+import type { NeighborDirection, RuleOptions } from '../types.js';
+import type { CuffLocation } from '../rules/cuffs.js';
 import { TOTAL_ROUNDS, type GameState, type RoundPhase } from './state.js';
 import { pendingLuckyPlacementOwners } from './engine.js';
 
@@ -12,6 +13,8 @@ export interface PublicPlayerGameState {
   readonly seat: number;
   readonly zone1: number;
   readonly zone2: number;
+  /** 手錠ルールのみ(classicではnull)。囚人カード上の手錠は卓上で全員に見えている公開情報。 */
+  readonly cuffs: { readonly locked: readonly CuffLocation[]; readonly held: readonly CuffLocation[] } | null;
 }
 
 export interface PublicPendingGuardEvent {
@@ -23,8 +26,12 @@ export interface PublicPendingGuardEvent {
 }
 
 export interface PublicGameState {
+  readonly ruleOptions: RuleOptions;
   readonly roundNo: number;
-  readonly totalRounds: number;
+  /** 手錠ルールにはラウンド数の上限が無いためnull。 */
+  readonly totalRounds: number | null;
+  /** 手錠ルールのみ。手錠解除カードの山札・捨て札の枚数(classicではnull)。 */
+  readonly releaseDeck: { readonly drawPile: number; readonly discardPile: number } | null;
   readonly phase: RoundPhase;
   readonly pot: number;
   readonly players: readonly PublicPlayerGameState[];
@@ -40,8 +47,13 @@ export interface PublicGameState {
 
 export function toPublicGameState(state: GameState): PublicGameState {
   return {
+    ruleOptions: state.ruleOptions,
     roundNo: state.roundNo,
-    totalRounds: TOTAL_ROUNDS,
+    totalRounds: state.ruleOptions.ruleset === 'cuffs' ? null : TOTAL_ROUNDS,
+    releaseDeck:
+      state.releaseDeck === null
+        ? null
+        : { drawPile: state.releaseDeck.drawPile.length, discardPile: state.releaseDeck.discardPile.length },
     phase: state.phase,
     pot: state.pot,
     players: state.playerOrder.map((id) => {
@@ -51,6 +63,7 @@ export function toPublicGameState(state: GameState): PublicGameState {
         seat: p?.seat ?? 0,
         zone1: p?.tokens.zone1 ?? 0,
         zone2: p?.tokens.zone2 ?? 0,
+        cuffs: p?.cuffs != null ? { locked: p.cuffs.locked, held: p.cuffs.held } : null,
       };
     }),
     bustOrder: state.bustOrder,
