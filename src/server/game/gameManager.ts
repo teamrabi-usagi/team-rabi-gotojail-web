@@ -10,11 +10,14 @@ import { CLASSIC_RULES, normalizeRuleOptions, type Rng } from '../../shared/type
 import {
   createGameState,
   flipCard,
+  flipReleaseCard,
+  markReadyForNextGame,
   respondToGuardEvent,
   stop,
   submitLuckyPlacement,
   type EngineResult,
   type FlipCardResult,
+  type FlipReleaseCardResult,
   type RespondToGuardEventResult,
   type StopResult,
 } from '../../shared/game/engine.js';
@@ -50,8 +53,17 @@ export class GameManager {
     if (this.games.has(code)) {
       return;
     }
-    // ルール選択を導入する前に保存されたsnapshotにはruleOptions/cuffs/releaseDeckが無い。classicとして補う。
+    // ルール選択・次のゲームへの導入前に保存されたsnapshotには、その分のフィールドが無い。既定値で補う。
     const legacy = state as Partial<GameState>;
+    if (legacy.nextGameReadyIds === undefined) {
+      state.nextGameReadyIds = [];
+    }
+    if (legacy.roundStartsAt === undefined) {
+      state.roundStartsAt = null;
+    }
+    if (legacy.pendingReleaseDraw === undefined) {
+      state.pendingReleaseDraw = null;
+    }
     if (legacy.ruleOptions === undefined) {
       Object.assign(state, { ruleOptions: CLASSIC_RULES, releaseDeck: null });
       for (const id of state.playerOrder) {
@@ -110,6 +122,45 @@ export class GameManager {
       return { ok: false, code: 'NO_GAME', message: 'このルームはまだゲームを開始していません' };
     }
     return stop(state, playerId, this.rng, now);
+  }
+
+  /** 結果発表中に「次のゲームへ」を押す。押した結果、全員が揃って次のゲームが始まったらrestarted=true。 */
+  readyForNextGame(room: Room, playerId: string, now: number = Date.now()): StoreResult<{ restarted: boolean }> {
+    const state = this.games.get(room.code);
+    if (state === undefined) {
+      return fail('NO_GAME', 'このルームはまだゲームを開始していません');
+    }
+    const result = markReadyForNextGame(state, playerId);
+    if (!result.ok) {
+      return fail(result.code, result.message);
+    }
+    return { ok: true, value: { restarted: this.startNextGameIfAllReady(room, now) } };
+  }
+
+  /**
+   * 接続中の全員が「次のゲームへ」を押していれば、同じ座席順・同じルールで新しいゲームを始める。
+   * 切断中の人は待たない(切断したままだと誰も先へ進めなくなるため)。座席は残るので、戻れば次のゲームに参加できる。
+   * 切断で条件が揃うこともあるので、disconnect時にも呼ぶ。
+   */
+  startNextGameIfAllReady(room: Room, now: number = Date.now()): boolean {
+    const state = this.games.get(room.code);
+    if (state === undefined || state.phase !== 'game_end') {
+      return false;
+    }
+    const connected = room.players.filter((p) => p.socketId !== null);
+    if (connected.length === 0 || !connected.every((p) => state.nextGameReadyIds.includes(p.id))) {
+      return false;
+    }
+    this.games.set(room.code, createGameState(state.playerOrder, this.rng, state.ruleOptions, now));
+    return true;
+  }
+
+  flipReleaseCard(room: Room, playerId: string, now: number = Date.now()): FlipReleaseCardResult {
+    const state = this.games.get(room.code);
+    if (state === undefined) {
+      return { ok: false, code: 'NO_GAME', message: 'このルームはまだゲームを開始していません' };
+    }
+    return flipReleaseCard(state, playerId, this.rng, now);
   }
 
   respondToGuardEvent(room: Room, playerId: string, count: number, now: number = Date.now()): RespondToGuardEventResult {

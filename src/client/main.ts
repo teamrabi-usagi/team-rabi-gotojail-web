@@ -11,7 +11,7 @@ import { renderLobbyForm, renderReconnecting, renderWaitingRoom } from './ui/lob
 import { renderGameView } from './ui/gameView.js';
 import { showBluffToast } from './ui/bluffToast.js';
 import { showRoundJudge } from './ui/roundJudge.js';
-import { CUFF_LOCATION_LABELS } from '../shared/rules/cuffs.js';
+import { showReleaseReveal } from './ui/releaseCard.js';
 
 const appRoot = document.getElementById('app');
 if (appRoot === null) {
@@ -83,6 +83,8 @@ function showGameView(): void {
       onStop: () => socket.emit('game:stop'),
       onGuardEventRespond: (count) => socket.emit('game:guardEvent:respond', { count }),
       onSend: (text) => socket.emit('chat:send', { text }),
+      onNextGameReady: () => socket.emit('game:nextGame:ready'),
+      onReleaseFlip: () => socket.emit('game:release:flip'),
     },
   );
 }
@@ -126,6 +128,11 @@ socket.on('room:state', (room) => {
 });
 
 socket.on('game:state', (gameState) => {
+  // 結果発表から全員が「次のゲームへ」を押して新しいゲームが始まったら、前のゲームの記録を消す。
+  if (winnerIds !== null && gameState.phase !== 'game_end') {
+    winnerIds = null;
+    roundSummaries.length = 0;
+  }
   currentGameState = gameState;
   if (self !== null) {
     render();
@@ -156,16 +163,10 @@ socket.on('chat:message', (message) => {
   showBluffToast(message.playerId, message.text);
 });
 
-socket.on('game:chance:resolved', (payload) => {
-  const released = payload.released.map((l) => CUFF_LOCATION_LABELS[l]).join('・');
-  const drawn = payload.drawn !== null ? CUFF_LOCATION_LABELS[payload.drawn] : null;
-  const message =
-    payload.outcome === 'unlocked'
-      ? `チャンス成功!${released}の手錠が外れた!`
-      : payload.outcome === 'deckEmpty'
-        ? `解除カードが尽きていたので、${released}の手錠を外した!`
-        : `チャンス…でも${drawn ?? ''}はもう外れていた(捨て札へ)`;
-  showBluffToast(payload.playerId, message);
+socket.on('game:release:drawn', (payload) => {
+  if (self !== null && currentGameState !== null) {
+    showReleaseReveal(payload, currentGameState.players, self.playerId, namesMap());
+  }
 });
 
 socket.on('game:guardEvent:resolved', (payload) => {
@@ -194,7 +195,7 @@ socket.on('session:replaced', (payload) => {
 
 // round_active中、残り時間の表示を1秒ごとに更新するためだけの再描画(通信は発生しない)。
 setInterval(() => {
-  if (self !== null && currentGameState?.phase === 'round_active') {
+  if (self !== null && (currentGameState?.phase === 'round_active' || currentGameState?.pendingReleaseDraw != null)) {
     render();
   }
 }, 1000);

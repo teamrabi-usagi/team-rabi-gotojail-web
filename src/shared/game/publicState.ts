@@ -38,11 +38,21 @@ export interface PublicGameState {
   readonly bustOrder: readonly string[];
   readonly roundTimerSeconds: number;
   readonly roundEndsAt: number | null;
+  /** round_activeでも、この時刻まではめくれない(ジャッジ演出の待ち時間)。待ちが無ければnull。 */
+  readonly roundStartsAt: number | null;
   readonly winnerIds: readonly string[] | null;
+  /** game_end中に「次のゲームへ」を押したplayerId。 */
+  readonly nextGameReadyIds: readonly string[];
   /** round_setup中、まだ自分の担当(相手へのラッキー挿入)を終えていないplayerId一覧。 */
   readonly pendingLuckyPlacementOwners: readonly string[];
   /** 看守マーク付きカードがめくられ、対象者の回答待ちで進行が一時停止している間だけnullでない。 */
   readonly pendingGuardEvent: PublicPendingGuardEvent | null;
+  /** 手錠ルールのみ。手錠解除カードがめくられるのを待っている間だけnullでない。 */
+  readonly pendingReleaseDraw: {
+    readonly source: 'roundEnd' | 'chance';
+    readonly remainingPlayerIds: readonly string[];
+    readonly deadline: number;
+  } | null;
 }
 
 export function toPublicGameState(state: GameState): PublicGameState {
@@ -69,8 +79,18 @@ export function toPublicGameState(state: GameState): PublicGameState {
     bustOrder: state.bustOrder,
     roundTimerSeconds: state.roundTimerSeconds,
     roundEndsAt: state.roundEndsAt,
+    roundStartsAt: state.roundStartsAt,
     winnerIds: state.winnerIds,
+    nextGameReadyIds: state.nextGameReadyIds,
     pendingLuckyPlacementOwners: pendingLuckyPlacementOwners(state),
+    pendingReleaseDraw:
+      state.pendingReleaseDraw === null
+        ? null
+        : {
+            source: state.pendingReleaseDraw.source,
+            remainingPlayerIds: state.pendingReleaseDraw.remainingPlayerIds,
+            deadline: state.pendingReleaseDraw.deadline,
+          },
     pendingGuardEvent:
       state.pendingGuardEvent === null
         ? null

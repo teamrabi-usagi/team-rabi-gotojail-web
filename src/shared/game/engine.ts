@@ -6,7 +6,7 @@
  * flipCard / stop / tickRoundEnd / resolveRound / startNextRound / finishGame はPhase 3/4で追加する。
  */
 
-import type { Card, CardKind, ChanceDrawPayload, NeighborDirection, PlayerCount, Rng, RuleOptions } from '../types.js';
+import type { Card, CardKind, NeighborDirection, PlayerCount, ReleaseDrawnPayload, Rng, RuleOptions } from '../types.js';
 import { CLASSIC_RULES, isPlayerCount, usesChanceCards } from '../types.js';
 import { applyReleaseDraw, buildReleaseDeck, createInitialCuffs, isFullyReleased, type PlayerCuffState } from '../rules/cuffs.js';
 import { dealMainPool, sortSafeFirst } from '../rules/deck.js';
@@ -17,10 +17,12 @@ import { canFlip, createPlayerRoundProgress, flipNext, remainingSafeCount, stopF
 import { resolveRound, type RoundPlayerInput } from '../rules/roundResolution.js';
 import { buildGuardEventDeck, drawGuardEventCard } from '../rules/guardEventDeck.js';
 import {
+  JUDGE_PAUSE_MS,
+  RELEASE_FLIP_TIMEOUT_MS,
+  RELEASE_REVEAL_PAUSE_MS,
   ROUND_TIMER_SECONDS,
   STARTING_ZONE1,
   TOTAL_ROUNDS,
-  type CuffRoundDraw,
   type GameState,
   type PendingGuardEvent,
   type PlayerGameState,
@@ -94,9 +96,12 @@ export function createGameState(
     bustOrder: [],
     roundTimerSeconds: ROUND_TIMER_SECONDS,
     roundEndsAt: null,
+    roundStartsAt: null,
     guardEventDeck: buildGuardEventDeck(n, rng),
     pendingGuardEvent: null,
+    pendingReleaseDraw: null,
     winnerIds: null,
+    nextGameReadyIds: [],
   };
 
   setupRound(state, rng, now);
@@ -105,16 +110,19 @@ export function createGameState(
 
 /**
  * 座(アンティ)の収集(classicのみ)・配布・手札のソートを行い、round_setupへ入る。
- * チャンスカードを使わないルールでは挿入工程が無いので、7枚をそのまま手札にして`now`起点でround_activeへ入る。
+ * チャンスカードを使わないルールでは挿入工程が無いので、7枚をそのまま手札にしてround_activeへ入る。
+ * その場合`startDelayMs`(前のラウンドのジャッジ演出の待ち時間)だけ、めくり開始とタイマーを遅らせる。
  */
-export function setupRound(state: GameState, rng: Rng, now: number = Date.now()): void {
+export function setupRound(state: GameState, rng: Rng, now: number = Date.now(), startDelayMs: number = 0): void {
   const n = requirePlayerCount(state.playerOrder.length);
 
   state.roundNo += 1;
   state.phase = 'round_setup';
   state.bustOrder = [];
   state.roundEndsAt = null;
+  state.roundStartsAt = null;
   state.pendingGuardEvent = null;
+  state.pendingReleaseDraw = null;
 
   // 座(アンティ)の積み増し: プレイヤーの①からは一切引かず、座を直接 人数×2 だけ増やす
   // (持ち越し分に上乗せ)。これにより①は安全フリップ変換・ラウンド勝者ボーナス(自分の意思で
@@ -138,9 +146,19 @@ export function setupRound(state: GameState, rng: Rng, now: number = Date.now())
   });
 
   if (skipChance) {
+    const startsAt = now + startDelayMs;
     state.phase = 'round_active';
-    state.roundEndsAt = now + state.roundTimerSeconds * 1000;
+    state.roundStartsAt = startDelayMs > 0 ? startsAt : null;
+    state.roundEndsAt = startsAt + state.roundTimerSeconds * 1000;
   }
+}
+
+/** ジャッジ演出の待ち時間中(まだめくれない)ならその失敗を返す。 */
+function roundNotStarted(state: GameState, now: number): Failure | null {
+  if (state.roundStartsAt !== null && now < state.roundStartsAt) {
+    return fail('ROUND_NOT_STARTED', 'まだラウンドが始まっていません');
+  }
+  return null;
 }
 
 /**
@@ -222,7 +240,7 @@ export function finishRoundIfReady(state: GameState, rng: Rng, now: number, time
     return null;
   }
   // 看守イベントの回答待ちの間はラウンドを終了させない(対象者の回答でタイマーが再開してから判定する)。
-  if (state.pendingGuardEvent !== null) {
+  if (state.pendingGuardEvent !== null || state.pendingReleaseDraw !== null) {
     return null;
   }
   if (!timedOut && !allPlayersDone(state)) {
@@ -288,7 +306,7 @@ export function finishRoundIfReady(state: GameState, rng: Rng, now: number, time
   } else if (state.roundNo >= TOTAL_ROUNDS) {
     finishGame(state);
   } else {
-    setupRound(state, rng, now);
+    setupRound(state, rng, now, JUDGE_PAUSE_MS);
   }
 
   return summary;
@@ -327,9 +345,10 @@ function topSurvivors(survivors: readonly PlayerGameState[], score: (p: PlayerRo
 
 /**
  * 手錠ルールのラウンド終了処理(docs/RULE_SPEC.md §14)。
- * 生存者の中で①「残り最少」・②「捨て最多」に該当した人が、座席順に手錠解除カードを1枚ずつ引く
- * (両方に該当しても1枚)。誰かの手錠が全部外れたらゲーム終了(同じラウンドで外れた人は同率優勝)。
- * `endedByChance`はチャンス効果で最後の手錠が外れた直後に呼ぶ場合で、①②のドローは行わない。
+ * 生存者の中で①「残り最少」・②「捨て最多」に該当した人を決め、その人たちが手錠解除カードを1枚ずつ
+ * (両方に該当しても1枚)めくるのを待つ状態(pendingReleaseDraw)にする。実際のドローはflipReleaseCardで行う。
+ * 該当者がいなければそのまま次のラウンドへ。
+ * `endedByChance`はチャンス効果で最後の手錠が外れた直後に呼ぶ場合で、①②の判定は行わずにゲームを終える。
  */
 function finishCuffsRound(state: GameState, rng: Rng, now: number, timedOut: boolean, endedByChance: boolean): RoundResolvedSummary {
   const players = state.playerOrder.map((id) => state.players[id] as PlayerGameState);
@@ -340,15 +359,6 @@ function finishCuffsRound(state: GameState, rng: Rng, now: number, timedOut: boo
   const mostDiscardedIds = endedByChance ? [] : topSurvivors(survivors, (pr) => pr.flippedCount);
   const qualifierSet = new Set([...leastRemainingIds, ...mostDiscardedIds]);
   const qualifierIds = state.playerOrder.filter((id) => qualifierSet.has(id));
-
-  const draws: CuffRoundDraw[] = [];
-  for (const id of qualifierIds) {
-    const player = state.players[id] as PlayerGameState;
-    const r = applyReleaseDraw(player.cuffs as PlayerCuffState, state.releaseDeck ?? { drawPile: [], discardPile: [] }, true, rng);
-    player.cuffs = r.cuffs;
-    state.releaseDeck = r.deck;
-    draws.push({ playerId: id, drawn: r.drawn, outcome: r.outcome, exchangedFor: r.exchangedFor, released: r.released });
-  }
 
   const summary: RoundResolvedSummary = {
     roundNo: state.roundNo,
@@ -362,7 +372,7 @@ function finishCuffsRound(state: GameState, rng: Rng, now: number, timedOut: boo
       ...captureFinalHand(p),
     })),
     roundWinnerIds: qualifierIds,
-    cuffResult: { leastRemainingIds, mostDiscardedIds, draws, endedByChance },
+    cuffResult: { leastRemainingIds, mostDiscardedIds, endedByChance },
     potBeforeSettlement: 0,
     bustOrder: [...state.bustOrder],
     potCarryOver: 0,
@@ -372,15 +382,109 @@ function finishCuffsRound(state: GameState, rng: Rng, now: number, timedOut: boo
 
   state.phase = 'round_end';
 
-  const releasedIds = state.playerOrder.filter((id) => isFullyReleased((state.players[id] as PlayerGameState).cuffs as PlayerCuffState));
-  if (releasedIds.length > 0) {
-    state.winnerIds = releasedIds;
-    state.phase = 'game_end';
+  if (endedByChance) {
+    endCuffsGameIfReleased(state);
+  } else if (qualifierIds.length > 0) {
+    // ジャッジ演出の後にめくることになるので、その分も締め切りに足す。
+    state.pendingReleaseDraw = {
+      source: 'roundEnd',
+      remainingPlayerIds: qualifierIds,
+      deadline: now + JUDGE_PAUSE_MS + RELEASE_FLIP_TIMEOUT_MS,
+      pausedRemainingMs: 0,
+      guardAfter: false,
+    };
   } else {
-    setupRound(state, rng, now);
+    setupRound(state, rng, now, JUDGE_PAUSE_MS);
   }
 
   return summary;
+}
+
+/** 手錠が全部外れた人がいればgame_endにしてtrue(同じタイミングで外れた人は同率優勝)。 */
+function endCuffsGameIfReleased(state: GameState): boolean {
+  const releasedIds = state.playerOrder.filter((id) => isFullyReleased((state.players[id] as PlayerGameState).cuffs as PlayerCuffState));
+  if (releasedIds.length === 0) {
+    return false;
+  }
+  state.winnerIds = releasedIds;
+  state.phase = 'game_end';
+  state.pendingReleaseDraw = null;
+  return true;
+}
+
+export type FlipReleaseCardResult =
+  | {
+      readonly ok: true;
+      readonly drawn: ReleaseDrawnPayload;
+      /** チャンスの次の札が看守付きだった場合、手錠解除カードをめくった後に発生する。 */
+      readonly guardEvent: TriggeredGuardEvent | null;
+      /** チャンス効果で最後の手錠が外れた、またはめくったことでラウンドの終了条件が揃った場合。 */
+      readonly roundSummary: RoundResolvedSummary | null;
+    }
+  | Failure;
+
+/**
+ * 自分の番の手錠解除カードをめくる(docs/RULE_SPEC.md §14)。
+ * ラウンド終了時のドローなら、既に外れた部位の札はダブり札として手元に残す(2枚で好きな1箇所)。
+ * チャンス効果のドローなら捨て札にし、止めていたタイマーを再開する。
+ */
+export function flipReleaseCard(state: GameState, playerId: string, rng: Rng, now: number, auto: boolean = false): FlipReleaseCardResult {
+  const pending = state.pendingReleaseDraw;
+  if (pending === null) {
+    return fail('NO_PENDING_RELEASE', 'めくる手錠解除カードがありません');
+  }
+  if (!pending.remainingPlayerIds.includes(playerId)) {
+    return fail('NOT_YOUR_RELEASE', 'あなたがめくる番ではありません');
+  }
+
+  const player = state.players[playerId] as PlayerGameState;
+  const keepDuplicate = pending.source === 'roundEnd';
+  const r = applyReleaseDraw(player.cuffs as PlayerCuffState, state.releaseDeck ?? { drawPile: [], discardPile: [] }, keepDuplicate, rng);
+  player.cuffs = r.cuffs;
+  state.releaseDeck = r.deck;
+  const drawn: ReleaseDrawnPayload = {
+    playerId,
+    source: pending.source,
+    drawn: r.drawn,
+    outcome: r.outcome,
+    exchangedFor: r.exchangedFor,
+    released: r.released,
+    auto,
+  };
+
+  if (pending.source === 'chance') {
+    state.pendingReleaseDraw = null;
+    // 最後の手錠が外れたら、ラウンドの途中でもその時点で勝利してゲーム終了。
+    if (isFullyReleased(r.cuffs)) {
+      const roundSummary = finishCuffsRound(state, rng, now, false, true);
+      return { ok: true, drawn, guardEvent: null, roundSummary };
+    }
+    state.roundEndsAt = now + pending.pausedRemainingMs;
+    const guardEvent = pending.guardAfter ? triggerGuardEvent(state, playerId, rng, now) : null;
+    return { ok: true, drawn, guardEvent, roundSummary: finishRoundIfReady(state, rng, now, false) };
+  }
+
+  const remainingPlayerIds = pending.remainingPlayerIds.filter((id) => id !== playerId);
+  if (remainingPlayerIds.length > 0) {
+    state.pendingReleaseDraw = { ...pending, remainingPlayerIds };
+    return { ok: true, drawn, guardEvent: null, roundSummary: null };
+  }
+
+  state.pendingReleaseDraw = null;
+  if (!endCuffsGameIfReleased(state)) {
+    setupRound(state, rng, now, RELEASE_REVEAL_PAUSE_MS);
+  }
+  return { ok: true, drawn, guardEvent: null, roundSummary: null };
+}
+
+/** 締め切りを過ぎた手錠解除カードを、残っている人の分だけサーバーが代わりにめくる(切断対策)。 */
+export function autoFlipExpiredReleaseCards(state: GameState, rng: Rng, now: number): FlipReleaseCardResult[] {
+  const results: FlipReleaseCardResult[] = [];
+  while (state.pendingReleaseDraw !== null && now >= state.pendingReleaseDraw.deadline) {
+    const next = state.pendingReleaseDraw.remainingPlayerIds[0] as string;
+    results.push(flipReleaseCard(state, next, rng, now, true));
+  }
+  return results;
 }
 
 /** 4ラウンドを終えても誰も①=0に到達しなかった場合のフォールバック: ①が最も少ないプレイヤー(同率優勝あり)を勝者にする。 */
@@ -389,6 +493,20 @@ export function finishGame(state: GameState): void {
   const minZone1 = Math.min(...zone1Values);
   state.winnerIds = state.playerOrder.filter((id) => (state.players[id] as PlayerGameState).tokens.zone1 === minZone1);
   state.phase = 'game_end';
+}
+
+/** 結果発表(game_end)中に「次のゲームへ」を押したことを記録する。二度押しは無視する。 */
+export function markReadyForNextGame(state: GameState, playerId: string): EngineResult {
+  if (state.phase !== 'game_end') {
+    return fail('INVALID_PHASE', 'まだゲームが終わっていません');
+  }
+  if (getPlayer(state, playerId) === undefined) {
+    return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
+  }
+  if (!state.nextGameReadyIds.includes(playerId)) {
+    state.nextGameReadyIds.push(playerId);
+  }
+  return { ok: true };
 }
 
 export interface TriggeredGuardEvent {
@@ -405,8 +523,6 @@ export type FlipCardResult =
       readonly outcome: 'safe' | 'bomb';
       readonly flippedKind: CardKind;
       readonly guardEvent: TriggeredGuardEvent | null;
-      /** 手錠ルール+チャンスカードで、チャンスの次の札がセーフだった場合のみ。 */
-      readonly chanceDraw: ChanceDrawPayload | null;
       readonly roundSummary: RoundResolvedSummary | null;
     }
   | { readonly ok: false; readonly code: string; readonly message: string };
@@ -445,6 +561,13 @@ export function flipCard(state: GameState, playerId: string, rng: Rng, now: numb
   if (state.pendingGuardEvent !== null) {
     return fail('GUARD_EVENT_PENDING', '看守イベントの回答待ちです');
   }
+  if (state.pendingReleaseDraw !== null) {
+    return fail('RELEASE_PENDING', '手錠解除カードがめくられるのを待っています');
+  }
+  const notStartedFlip = roundNotStarted(state, now);
+  if (notStartedFlip !== null) {
+    return notStartedFlip;
+  }
 
   const player = getPlayer(state, playerId);
   if (player === undefined || player.hand === null || player.progress === null) {
@@ -462,20 +585,19 @@ export function flipCard(state: GameState, playerId: string, rng: Rng, now: numb
     state.bustOrder.push(playerId);
   }
 
-  // 手錠ルールのチャンス効果: チャンスの次の札がセーフなら、その場で手錠解除カードを1枚めくる
-  // (既に外れた部位なら捨て札。ラウンド終了時と違いダブり札として手元には残らない)。
-  let chanceDraw: ChanceDrawPayload | null = null;
+  // 手錠ルールのチャンス効果: チャンスの次の札がセーフなら、手錠解除カードを1枚めくる。
+  // 本人がクリックしてめくるまで、全員のめくり/やめるとタイマーを止める(看守イベントと同じ扱い)。
+  // この札が看守付きなら、看守イベントは手錠解除カードをめくった後に起こす。
   if (state.ruleOptions.ruleset === 'cuffs' && chanceWasPending && flipResult.outcome === 'safe' && player.cuffs !== null) {
-    const r = applyReleaseDraw(player.cuffs, state.releaseDeck ?? { drawPile: [], discardPile: [] }, false, rng);
-    player.cuffs = r.cuffs;
-    state.releaseDeck = r.deck;
-    chanceDraw = { playerId, drawn: r.drawn, outcome: r.outcome, released: r.released };
-
-    // 最後の手錠が外れたら、ラウンドの途中でもその時点で勝利してゲーム終了。
-    if (isFullyReleased(r.cuffs)) {
-      const roundSummary = finishCuffsRound(state, rng, now, false, true);
-      return { ok: true, outcome: flipResult.outcome, flippedKind: flipResult.flippedCard.kind, guardEvent: null, chanceDraw, roundSummary };
-    }
+    state.pendingReleaseDraw = {
+      source: 'chance',
+      remainingPlayerIds: [playerId],
+      deadline: now + RELEASE_FLIP_TIMEOUT_MS,
+      pausedRemainingMs: state.roundEndsAt !== null ? Math.max(0, state.roundEndsAt - now) : 0,
+      guardAfter: flipResult.flippedCard.kind === 'guard',
+    };
+    state.roundEndsAt = null;
+    return { ok: true, outcome: flipResult.outcome, flippedKind: flipResult.flippedCard.kind, guardEvent: null, roundSummary: null };
   }
 
   let guardEvent: TriggeredGuardEvent | null = null;
@@ -485,7 +607,7 @@ export function flipCard(state: GameState, playerId: string, rng: Rng, now: numb
 
   const roundSummary = finishRoundIfReady(state, rng, now, false);
 
-  return { ok: true, outcome: flipResult.outcome, flippedKind: flipResult.flippedCard.kind, guardEvent, chanceDraw, roundSummary };
+  return { ok: true, outcome: flipResult.outcome, flippedKind: flipResult.flippedCard.kind, guardEvent, roundSummary };
 }
 
 export type StopResult =
@@ -499,6 +621,13 @@ export function stop(state: GameState, playerId: string, rng: Rng, now: number):
   }
   if (state.pendingGuardEvent !== null) {
     return fail('GUARD_EVENT_PENDING', '看守イベントの回答待ちです');
+  }
+  if (state.pendingReleaseDraw !== null) {
+    return fail('RELEASE_PENDING', '手錠解除カードがめくられるのを待っています');
+  }
+  const notStartedStop = roundNotStarted(state, now);
+  if (notStartedStop !== null) {
+    return notStartedStop;
   }
 
   const player = getPlayer(state, playerId);

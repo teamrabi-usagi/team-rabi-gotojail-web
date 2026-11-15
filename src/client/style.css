@@ -211,12 +211,24 @@ button.secondary {
   background: #3a2c20;
 }
 
-.cuff-chip--locked {
-  color: var(--color-danger);
+/* 囚人カード上の各部位(手錠が掛かったまま/外れた絵)。 */
+.cuff-part {
+  display: inline-block;
+  width: 30px;
+  height: 42px;
 }
 
-.cuff-chip--open {
-  color: var(--color-safe);
+.cuff-part svg {
+  width: 100%;
+  height: 100%;
+}
+
+.cuff-part--locked {
+  filter: saturate(0.6);
+}
+
+.cuff-part--open {
+  filter: drop-shadow(0 0 3px rgba(224, 169, 74, 0.7));
 }
 
 .cuff-chip--held {
@@ -568,6 +580,19 @@ button.secondary {
   animation: gameEndFadeIn 0.8s ease forwards;
 }
 
+/* 結果発表の最後に出す「次のゲームへ」欄。演出が終わってから表示する。 */
+.next-game {
+  margin-top: 20px;
+  opacity: 0;
+  animation: gameEndFadeIn 0.8s ease forwards;
+}
+
+.next-game-status {
+  margin-top: 8px;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
 @keyframes gameEndFadeIn {
   from {
     opacity: 0;
@@ -861,4 +886,165 @@ button.secondary {
   flex-wrap: wrap;
   justify-content: center;
   gap: 6px;
+}
+
+/* 手錠解除カード: めくる人を待っている間のパネル。 */
+.release-panel {
+  text-align: center;
+  border: 1px solid var(--color-accent);
+}
+
+.release-panel-headline {
+  font-weight: bold;
+  font-size: 1.1rem;
+  color: var(--color-accent);
+  margin-bottom: 10px;
+}
+
+.release-panel-cards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+
+.release-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 140px;
+}
+
+.release-card {
+  width: 90px;
+  height: 126px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.release-card svg {
+  width: 100%;
+  height: 100%;
+}
+
+.release-card--mine {
+  cursor: pointer;
+  animation: releaseCardBeckon 1.2s ease-in-out infinite;
+}
+
+.release-card--mine:hover {
+  transform: translateY(-4px) scale(1.04);
+}
+
+.release-card--mine:disabled {
+  animation: none;
+  opacity: 0.6;
+  cursor: default;
+}
+
+@keyframes releaseCardBeckon {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 2px rgba(224, 169, 74, 0.4));
+  }
+  50% {
+    filter: drop-shadow(0 0 12px rgba(224, 169, 74, 0.95));
+  }
+}
+
+.release-slot-caption {
+  font-size: 0.85rem;
+}
+
+.release-panel-note {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
+/* 手錠解除カードがめくられた瞬間の演出(裏→表に返る)。 */
+.release-reveal {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  animation: releaseRevealOut 0.4s ease 2.8s forwards;
+}
+
+.release-reveal-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  text-align: center;
+}
+
+.release-reveal-title {
+  font-weight: bold;
+}
+
+.release-flipper {
+  width: 150px;
+  height: 210px;
+  perspective: 800px;
+}
+
+.release-flipper-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  animation: releaseFlip 0.7s ease 0.35s forwards;
+}
+
+.release-flipper-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+}
+
+.release-flipper-face svg {
+  width: 100%;
+  height: 100%;
+}
+
+.release-flipper-front {
+  transform: rotateY(180deg);
+}
+
+.release-flipper-front--glow {
+  filter: drop-shadow(0 0 16px rgba(224, 169, 74, 0.9));
+}
+
+.release-reveal-result {
+  font-size: 1.15rem;
+  font-weight: bold;
+  opacity: 0;
+  animation: gameEndFadeIn 0.5s ease 1.05s forwards;
+}
+
+.release-reveal-result--good {
+  color: var(--color-accent);
+}
+
+@keyframes releaseFlip {
+  from {
+    transform: rotateY(0deg);
+  }
+  to {
+    transform: rotateY(180deg);
+  }
+}
+
+@keyframes releaseRevealOut {
+  to {
+    opacity: 0;
+  }
 }

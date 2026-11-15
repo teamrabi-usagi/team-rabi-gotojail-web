@@ -59,12 +59,67 @@ function createConfettiLayer(delaySeconds: number): HTMLElement {
   return layer;
 }
 
+export interface GameEndCallbacks {
+  readonly onNextGameReady: () => void;
+}
+
+/** 「次のゲームへ」ボタンと、押した人の一覧。接続中の全員が押すと同じメンバー・同じルールで次のゲームが始まる。 */
+function buildNextGamePanel(
+  gameState: PublicGameState,
+  selfPlayerId: string,
+  names: ReadonlyMap<string, string>,
+  callbacks: GameEndCallbacks,
+): HTMLElement {
+  const panel = document.createElement('div');
+  panel.className = 'next-game';
+
+  const ready = gameState.nextGameReadyIds;
+  const selfReady = ready.includes(selfPlayerId);
+
+  const button = document.createElement('button');
+  button.textContent = selfReady ? '他のプレイヤーを待っています…' : '次のゲームへ';
+  button.disabled = selfReady;
+  button.addEventListener('click', () => callbacks.onNextGameReady());
+  panel.appendChild(button);
+
+  const status = document.createElement('div');
+  status.className = 'next-game-status';
+  const readyNames = ready.map((id) => (id === selfPlayerId ? 'あなた' : nameFor(names, id)));
+  status.textContent =
+    `準備OK ${ready.length} / ${gameState.players.length}人${readyNames.length > 0 ? `(${readyNames.join(', ')})` : ''}` +
+    ' ※全員が押すと、同じメンバー・同じルールで次のゲームが始まります(切断中の人は待ちません)';
+  panel.appendChild(status);
+
+  return panel;
+}
+
+/** 既に結果発表を表示中なら「次のゲームへ」欄だけ差し替えてtrueを返す(演出を再生し直さない)。 */
+export function updateGameEndInPlace(
+  container: HTMLElement,
+  gameState: PublicGameState,
+  selfPlayerId: string,
+  names: ReadonlyMap<string, string>,
+  callbacks: GameEndCallbacks,
+): boolean {
+  const existing = container.querySelector('.game-end .next-game');
+  if (existing === null) {
+    return false;
+  }
+  const fresh = buildNextGamePanel(gameState, selfPlayerId, names, callbacks);
+  // 差し替えのたびにフェードインし直さないよう、表示済みの状態で置く。
+  fresh.style.animation = 'none';
+  fresh.style.opacity = '1';
+  existing.replaceWith(fresh);
+  return true;
+}
+
 export function renderGameEnd(
   container: HTMLElement,
   gameState: PublicGameState,
   selfPlayerId: string,
   names: ReadonlyMap<string, string>,
   winnerIds: readonly string[],
+  callbacks: GameEndCallbacks,
 ): void {
   const root = document.createElement('div');
   root.className = 'game-end panel';
@@ -119,6 +174,10 @@ export function renderGameEnd(
     finalMessage.textContent = `残念、まだ娑婆には出られないようです…(勝者: ${winnerNames})`;
   }
   root.appendChild(finalMessage);
+
+  const nextGame = buildNextGamePanel(gameState, selfPlayerId, names, callbacks);
+  nextGame.style.animationDelay = `${finalDelay + 0.6}s`;
+  root.appendChild(nextGame);
 
   root.appendChild(createConfettiLayer(finalDelay));
 

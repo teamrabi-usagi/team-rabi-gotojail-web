@@ -8,11 +8,13 @@ import type { RoundResolvedSummary } from '../../shared/game/state.js';
 import { renderHandsView } from './handsView.js';
 import { renderLuckyPlacement, renderWaitingForOthersLuckyPlacement, type LuckyPlacementCallbacks } from './luckyPlacement.js';
 import { renderChat, type ChatCallbacks, type ChatTarget } from './chat.js';
-import { renderGameEnd } from './gameEnd.js';
+import { renderGameEnd, updateGameEndInPlace, type GameEndCallbacks } from './gameEnd.js';
 import { usesChanceCards } from '../../shared/types.js';
-import { CUFF_LOCATION_LABELS, cuffLocationsFor } from '../../shared/rules/cuffs.js';
+import { cuffLocationsFor } from '../../shared/rules/cuffs.js';
+import { cuffPartSvg } from './cuffArt.js';
+import { renderReleasePanel, type ReleasePanelCallbacks } from './releaseCard.js';
 
-export interface GameViewCallbacks extends LuckyPlacementCallbacks, ChatCallbacks {
+export interface GameViewCallbacks extends LuckyPlacementCallbacks, ChatCallbacks, GameEndCallbacks, ReleasePanelCallbacks {
   readonly onFlip: () => void;
   readonly onStop: () => void;
   readonly onGuardEventRespond: (count: number) => void;
@@ -48,6 +50,14 @@ export function renderGameView(
   log: GameViewLog,
   callbacks: GameViewCallbacks,
 ): void {
+  // 再接続直後はgame:endedを受け取っていないので、公開stateの勝者で補う。
+  const winnerIds = log.winnerIds ?? (gameState.phase === 'game_end' ? gameState.winnerIds : null);
+
+  // 結果発表中の再描画(「次のゲームへ」の準備状況の更新)で演出を最初から再生し直さないよう、既存の画面をその場で更新する。
+  if (winnerIds !== null && updateGameEndInPlace(container, gameState, selfPlayerId, names, callbacks)) {
+    return;
+  }
+
   container.innerHTML = '';
 
   const title = document.createElement('h1');
@@ -70,8 +80,8 @@ export function renderGameView(
   });
   container.appendChild(phaseStepper);
 
-  if (log.winnerIds !== null) {
-    renderGameEnd(container, gameState, selfPlayerId, names, log.winnerIds);
+  if (winnerIds !== null) {
+    renderGameEnd(container, gameState, selfPlayerId, names, winnerIds, callbacks);
     return;
   }
 
@@ -91,7 +101,12 @@ export function renderGameView(
       : `座: ${gameState.pot}個`;
   header.appendChild(potLabel);
 
-  if (gameState.roundEndsAt !== null) {
+  const waitingForStart = gameState.roundStartsAt !== null && Date.now() < gameState.roundStartsAt;
+  if (waitingForStart) {
+    const waitLabel = document.createElement('div');
+    waitLabel.textContent = '⏳ ジャッジ中…まもなく次のラウンドが始まります';
+    header.appendChild(waitLabel);
+  } else if (gameState.roundEndsAt !== null) {
     const remainingSec = Math.max(0, Math.ceil((gameState.roundEndsAt - Date.now()) / 1000));
     const timerLabel = document.createElement('div');
     timerLabel.textContent = `残り時間: ${remainingSec}秒`;
@@ -116,12 +131,13 @@ export function renderGameView(
       li.appendChild(span);
       const cuffsEl = document.createElement('span');
       cuffsEl.className = 'cuff-list';
+      // 囚人カード: 部位ごとに、手錠が掛かったまま/外れた絵を並べる。
       for (const location of all) {
-        const chip = document.createElement('span');
+        const part = document.createElement('span');
         const locked = p.cuffs.locked.includes(location);
-        chip.className = `cuff-chip${locked ? ' cuff-chip--locked' : ' cuff-chip--open'}`;
-        chip.textContent = `${locked ? '🔒' : '🔓'}${CUFF_LOCATION_LABELS[location]}`;
-        cuffsEl.appendChild(chip);
+        part.className = `cuff-part${locked ? ' cuff-part--locked' : ' cuff-part--open'}`;
+        part.innerHTML = cuffPartSvg(location, locked);
+        cuffsEl.appendChild(part);
       }
       if (p.cuffs.held.length > 0) {
         const held = document.createElement('span');
@@ -158,6 +174,12 @@ export function renderGameView(
       renderWaitingForOthersLuckyPlacement(placementContainer, gameState.pendingLuckyPlacementOwners);
     }
     container.appendChild(placementContainer);
+  }
+
+  if (gameState.pendingReleaseDraw !== null) {
+    const releaseContainer = document.createElement('div');
+    renderReleasePanel(releaseContainer, gameState, selfPlayerId, names, callbacks);
+    container.appendChild(releaseContainer);
   }
 
   if (gameState.phase === 'round_active' && gameState.pendingGuardEvent !== null) {
@@ -205,15 +227,17 @@ export function renderGameView(
     container.appendChild(panel);
   }
 
-  if (gameState.phase === 'round_active' && gameState.pendingGuardEvent === null) {
+  if (gameState.phase === 'round_active' && gameState.pendingGuardEvent === null && gameState.pendingReleaseDraw === null) {
     const ownHand = handsView.hands.find((h) => h.playerId === selfPlayerId);
-    const canAct = ownHand !== undefined && !ownHand.busted && !ownHand.stopped && ownHand.flippedCount < ownHand.cardCount;
+    const canAct = !waitingForStart && ownHand !== undefined && !ownHand.busted && !ownHand.stopped && ownHand.flippedCount < ownHand.cardCount;
 
     const controls = document.createElement('div');
     controls.className = 'panel flip-controls';
 
     const statusLine = document.createElement('div');
-    if (ownHand?.busted === true) {
+    if (waitingForStart) {
+      statusLine.textContent = 'ジャッジが終わったらめくれるようになります…';
+    } else if (ownHand?.busted === true) {
       statusLine.textContent = '爆弾を引いて脱落しました。他のプレイヤーの結果を待っています…';
     } else if (ownHand?.stopped === true) {
       statusLine.textContent = 'やめました。他のプレイヤーの結果を待っています…';

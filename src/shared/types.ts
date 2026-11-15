@@ -126,6 +126,10 @@ export interface ClientToServerEvents {
   /** 看守イベントの対象者のみ。指定された隣人があと何枚捨てられるかを(嘘でもよい)回答する。 */
   'game:guardEvent:respond': (payload: { count: number }) => void;
   'chat:send': (payload: { text: string }) => void;
+  /** 結果発表中のみ。接続中の全員が押すと、同じメンバー・同じルールで次のゲームが始まる。 */
+  'game:nextGame:ready': () => void;
+  /** 手錠ルールのみ。自分の番の手錠解除カードをめくる。 */
+  'game:release:flip': () => void;
 }
 
 export interface GuardEventTriggeredPayload {
@@ -144,18 +148,23 @@ export interface GuardEventResolvedPayload {
   readonly message: string;
 }
 
-/** 手錠ルール+チャンスカードで、チャンスの次の札がセーフだった瞬間の解除カードドロー。 */
-export interface ChanceDrawPayload {
+/** 手錠解除カードが1枚めくられた公開イベント(ラウンド終了時・チャンス効果の両方)。 */
+export interface ReleaseDrawnPayload {
   readonly playerId: string;
-  /** 引いた部位(cuffs.tsのCuffLocation)。山札・捨て札ともに空ならnull。 */
+  readonly source: 'roundEnd' | 'chance';
+  /** めくった部位。山札・捨て札ともに空ならnull。 */
   readonly drawn: CuffLocation | null;
   readonly outcome: ReleaseDrawOutcome;
+  /** ダブり札2枚の交換で外した部位(交換が起きなければnull)。 */
+  readonly exchangedFor: CuffLocation | null;
   readonly released: readonly CuffLocation[];
+  /** 本人がめくらず、時間切れでサーバーが代わりにめくった。 */
+  readonly auto: boolean;
 }
 
 export interface ServerToClientEvents {
-  /** ルーム全員へ。手錠ルール+チャンスカードで、チャンス効果の解除カードドローが起きた公開イベント。 */
-  'game:chance:resolved': (payload: ChanceDrawPayload) => void;
+  /** ルーム全員へ。手錠解除カードが1枚めくられた公開イベント。 */
+  'game:release:drawn': (payload: ReleaseDrawnPayload) => void;
   /** 本人のみ。SelfIdentity を含むため broadcast 禁止。 */
   'room:joined': (payload: { self: SelfIdentity; room: PublicRoomState }) => void;
   /** ルーム全員へ。公開情報のみ。 */

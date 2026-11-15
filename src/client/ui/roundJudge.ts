@@ -11,7 +11,6 @@
 
 import type { PublicGameState } from '../../shared/game/publicState.js';
 import type { CuffRoundResult, RoundResolvedSummary } from '../../shared/game/state.js';
-import { CUFF_LOCATION_LABELS } from '../../shared/rules/cuffs.js';
 import { cardArtSvg } from './cardArt.js';
 
 const REVEAL_START_DELAY = 0.7;
@@ -22,34 +21,20 @@ function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
   return names.get(playerId) ?? '(不明なプレイヤー)';
 }
 
-/** 手錠ルールのジャッジ結果: ①②の該当者と、それぞれが引いた手錠解除カードの結果。 */
-function cuffAnnouncementHtml(result: CuffRoundResult, prisonerOf: (playerId: string) => number): string {
+/** 手錠ルールのジャッジ結果: ①②の該当者(この後、手錠解除カードを1枚ずつめくる)。 */
+function cuffAnnouncementHtml(result: CuffRoundResult, qualifierIds: readonly string[], prisonerOf: (playerId: string) => number): string {
   if (result.endedByChance) {
     return '<div>チャンスカードで最後の手錠が外れた!</div>';
   }
-  if (result.draws.length === 0) {
-    return '<div>今ラウンドは生存者なし…誰も手錠を外せませんでした</div>';
+  if (qualifierIds.length === 0) {
+    return '<div>今ラウンドは生存者なし…誰も手錠解除カードをめくれません</div>';
   }
-  const label = (id: string): string => {
-    const tags = [result.leastRemainingIds.includes(id) ? '残り最少' : null, result.mostDiscardedIds.includes(id) ? '捨て最多' : null]
-      .filter((t) => t !== null)
-      .join('・');
-    return `囚人番号${prisonerOf(id)}番(${tags})`;
-  };
-  return result.draws
-    .map((d) => {
-      const drawn = d.drawn !== null ? CUFF_LOCATION_LABELS[d.drawn] : null;
-      let text: string;
-      if (d.outcome === 'unlocked') {
-        text = `${drawn}の手錠が外れた!`;
-      } else if (d.outcome === 'deckEmpty') {
-        text = `解除カードが尽きていたので${d.released.map((l) => CUFF_LOCATION_LABELS[l]).join('・')}の手錠を外した!`;
-      } else if (d.exchangedFor !== null) {
-        text = `${drawn}はダブり…ダブり札2枚で${CUFF_LOCATION_LABELS[d.exchangedFor]}の手錠を外した!`;
-      } else {
-        text = `${drawn}はダブり…手元に置いておく`;
-      }
-      return `<div>${label(d.playerId)}: ${text}</div>`;
+  return qualifierIds
+    .map((id) => {
+      const tags = [result.leastRemainingIds.includes(id) ? '残り最少' : null, result.mostDiscardedIds.includes(id) ? '捨て最多' : null]
+        .filter((t) => t !== null)
+        .join('・');
+      return `<div>囚人番号${prisonerOf(id)}番(${tags})!手錠解除カードを1枚めくれ!</div>`;
     })
     .join('');
 }
@@ -127,7 +112,7 @@ export function showRoundJudge(
   announcement.className = 'judge-announcement';
   const prisonerOf = (id: string): number => (players.find((pp) => pp.playerId === id)?.seat ?? 0) + 1;
   if (summary.cuffResult !== null) {
-    announcement.innerHTML = cuffAnnouncementHtml(summary.cuffResult, prisonerOf);
+    announcement.innerHTML = cuffAnnouncementHtml(summary.cuffResult, summary.roundWinnerIds, prisonerOf);
   } else if (summary.roundWinnerIds.length === 0) {
     announcement.textContent = '今ラウンドは生存者なし…全員が脱落しました';
   } else {

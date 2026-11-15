@@ -7,11 +7,20 @@ import {
   RELEASE_CARDS_PER_LOCATION,
   type ReleaseDeckState,
 } from '../src/shared/rules/cuffs.js';
-import { createGameState, finishRoundIfReady, flipCard, respondToGuardEvent, stop, submitLuckyPlacement } from '../src/shared/game/engine.js';
+import {
+  autoFlipExpiredReleaseCards,
+  createGameState,
+  finishRoundIfReady,
+  flipCard,
+  flipReleaseCard,
+  respondToGuardEvent,
+  stop,
+  submitLuckyPlacement,
+} from '../src/shared/game/engine.js';
 import { forcedPosition } from '../src/shared/rules/luckyPlacement.js';
 import { toPublicGameState } from '../src/shared/game/publicState.js';
 import { normalizeRuleOptions, type RuleOptions } from '../src/shared/types.js';
-import type { GameState } from '../src/shared/game/state.js';
+import { JUDGE_PAUSE_MS, RELEASE_FLIP_TIMEOUT_MS, RELEASE_REVEAL_PAUSE_MS, type GameState } from '../src/shared/game/state.js';
 import { cards } from './cardHelpers.js';
 import { seededRng } from './rng.js';
 
@@ -142,11 +151,11 @@ function rigHands(state: GameState, hands: Record<string, ReturnType<typeof card
 }
 
 describe('cuffs round end', () => {
-  it('gives one release card each to the "fewest remaining" and "most discarded" survivors, excluding busted players', () => {
+  it('waits for the "fewest remaining" / "most discarded" survivors to flip a release card each, excluding busted players', () => {
     const rng = seededRng(6);
     const state = createGameState(makePlayerIds(3), rng, BASE, 0);
     rigHands(state, {
-      // p0: 5枚捨てて残り0 -> ①と②の両方(ドローは1枚だけ)
+      // p0: 5枚捨てて残り0 -> ①と②の両方(めくるのは1枚だけ)
       p0: cards('plain', 'plain', 'plain', 'plain', 'plain', 'bomb', 'bomb'),
       // p1: 1枚だけ捨てて停止、残り3 -> どちらでもない
       p1: cards('plain', 'plain', 'plain', 'plain', 'bomb', 'bomb', 'bomb'),
@@ -162,15 +171,52 @@ describe('cuffs round end', () => {
 
     expect(result.ok).toBe(true);
     const summary = result.ok ? result.roundSummary : null;
-    expect(summary).not.toBeNull();
     expect(summary!.cuffResult!.leastRemainingIds).toEqual(['p0']);
     expect(summary!.cuffResult!.mostDiscardedIds).toEqual(['p0']);
-    expect(summary!.cuffResult!.draws.map((d) => d.playerId)).toEqual(['p0']);
+    expect(summary!.roundWinnerIds).toEqual(['p0']);
+
+    // まだ誰もめくっていないので、手錠はそのまま。次のラウンドも始まらない。
+    expect(state.phase).toBe('round_end');
+    expect(state.pendingReleaseDraw!.remainingPlayerIds).toEqual(['p0']);
+    expect(state.players.p0!.cuffs!.locked).toHaveLength(4);
+
+    // 該当者以外はめくれない。
+    expect(flipReleaseCard(state, 'p1', rng, 2).ok).toBe(false);
+
+    const flipped = flipReleaseCard(state, 'p0', rng, 100);
+    expect(flipped.ok).toBe(true);
+    expect(flipped.ok ? flipped.drawn.source : null).toBe('roundEnd');
     expect(state.players.p0!.cuffs!.locked).toHaveLength(3);
-    expect(state.players.p1!.cuffs!.locked).toHaveLength(4);
-    // 誰も全部外していないので次のラウンドが(挿入なしで)すぐ始まる。
+    // 最後の1枚がめくられたら、結果の演出を挟んで次のラウンドへ。
+    expect(state.pendingReleaseDraw).toBeNull();
     expect(state.phase).toBe('round_active');
     expect(state.roundNo).toBe(2);
+    expect(state.roundStartsAt).toBe(100 + RELEASE_REVEAL_PAUSE_MS);
+  });
+
+  it('holds the next round (no flipping, timer not running) until the judge overlay has finished when nobody flips a release card', () => {
+    const rng = seededRng(9);
+    const state = createGameState(makePlayerIds(2), rng, BASE, 0);
+    // 1ラウンド目は演出が無いので待ち時間なし。
+    expect(state.roundStartsAt).toBeNull();
+    rigHands(state, {
+      p0: cards('bomb', 'plain', 'plain', 'plain', 'plain', 'plain', 'plain'),
+      p1: cards('bomb', 'plain', 'plain', 'plain', 'plain', 'plain', 'plain'),
+    });
+
+    flipCard(state, 'p0', rng, 10_000);
+    flipCard(state, 'p1', rng, 10_000);
+    expect(state.pendingReleaseDraw).toBeNull();
+    expect(state.roundNo).toBe(2);
+    expect(state.roundStartsAt).toBe(10_000 + JUDGE_PAUSE_MS);
+    // 前のラウンドの残り時間は、待ち時間が明けてから数え始める。
+    expect(state.roundEndsAt).toBe(10_000 + JUDGE_PAUSE_MS + state.roundTimerSeconds * 1000);
+
+    const early = flipCard(state, 'p0', rng, 10_000 + JUDGE_PAUSE_MS - 1);
+    expect(early.ok ? null : early.code).toBe('ROUND_NOT_STARTED');
+    expect(stop(state, 'p0', rng, 10_000 + 1).ok).toBe(false);
+
+    expect(flipCard(state, 'p0', rng, 10_000 + JUDGE_PAUSE_MS).ok).toBe(true);
   });
 
   it('ends the game when a player releases their last cuff, sharing the win within the same round', () => {
@@ -188,12 +234,41 @@ describe('cuffs round end', () => {
       flipCard(state, id, rng, 1);
       stop(state, id, rng, 1);
     }
+    expect(state.pendingReleaseDraw!.remainingPlayerIds).toEqual(['p0', 'p1']);
+
+    flipReleaseCard(state, 'p0', rng, 2);
+    // 1人目で手錠が全部外れても、同じラウンドの残りの人がめくり終わるまで待つ(同率優勝のため)。
+    expect(state.phase).toBe('round_end');
+    flipReleaseCard(state, 'p1', rng, 3);
     expect(state.phase).toBe('game_end');
     expect(state.winnerIds).toEqual(['p0', 'p1']);
   });
 
-  it('releases a cuff immediately when the card after a chance card is safe, and wins mid-round on the last cuff', () => {
-    const rng = seededRng(8);
+  it('flips the remaining release cards automatically once the deadline passes', () => {
+    const rng = seededRng(10);
+    const state = createGameState(makePlayerIds(2), rng, BASE, 0);
+    rigHands(state, {
+      p0: cards('plain', 'bomb', 'bomb', 'bomb', 'bomb', 'bomb', 'bomb'),
+      p1: cards('bomb', 'plain', 'plain', 'plain', 'plain', 'plain', 'plain'),
+    });
+    flipCard(state, 'p0', rng, 1);
+    stop(state, 'p0', rng, 1);
+    flipCard(state, 'p1', rng, 1);
+    const deadline = state.pendingReleaseDraw!.deadline;
+    expect(deadline).toBe(1 + JUDGE_PAUSE_MS + RELEASE_FLIP_TIMEOUT_MS);
+
+    expect(autoFlipExpiredReleaseCards(state, rng, deadline - 1)).toEqual([]);
+    const auto = autoFlipExpiredReleaseCards(state, rng, deadline);
+    expect(auto).toHaveLength(1);
+    expect(auto[0]!.ok && auto[0]!.drawn.auto).toBe(true);
+    expect(state.players.p0!.cuffs!.locked).toHaveLength(3);
+    expect(state.roundNo).toBe(2);
+  });
+});
+
+describe('cuffs chance card (option A)', () => {
+  function startWithChance(seed: number): { state: GameState; rng: ReturnType<typeof seededRng> } {
+    const rng = seededRng(seed);
     const state = createGameState(makePlayerIds(2), rng, WITH_CHANCE, 0);
     for (const id of state.playerOrder) {
       const owner = state.players[id]!;
@@ -201,20 +276,58 @@ describe('cuffs round end', () => {
       submitLuckyPlacement(state, id, forcedPosition(recipient.mainSeven) ?? 0, 0);
     }
     expect(state.phase).toBe('round_active');
+    return { state, rng };
+  }
 
-    const lucky = cards('lucky', 'plain', 'bomb');
-    rigHands(state, { p0: lucky });
+  it('pauses the round until the player flips the release card, then resumes the timer with the remaining time', () => {
+    const { state, rng } = startWithChance(8);
+    rigHands(state, { p0: cards('lucky', 'plain', 'bomb') });
+    state.players.p0!.cuffs = { locked: ['leftArm', 'rightArm'], held: [] };
+    state.releaseDeck = { drawPile: ['leftArm'], discardPile: [] };
+    const endsAt = state.roundEndsAt!;
+
+    flipCard(state, 'p0', rng, 1000);
+    flipCard(state, 'p0', rng, 2000);
+    expect(state.pendingReleaseDraw).toMatchObject({ source: 'chance', remainingPlayerIds: ['p0'] });
+    expect(state.roundEndsAt).toBeNull();
+    expect(flipCard(state, 'p1', rng, 2500).ok).toBe(false);
+
+    const result = flipReleaseCard(state, 'p0', rng, 9000);
+    expect(result.ok && result.drawn.outcome).toBe('unlocked');
+    expect(state.players.p0!.cuffs!.locked).toEqual(['rightArm']);
+    expect(state.pendingReleaseDraw).toBeNull();
+    expect(state.roundEndsAt).toBe(9000 + (endsAt - 2000));
+  });
+
+  it('wins mid-round when the chance release card removes the last cuff', () => {
+    const { state, rng } = startWithChance(11);
+    rigHands(state, { p0: cards('lucky', 'plain', 'bomb') });
     state.players.p0!.cuffs = { locked: ['leftArm'], held: [] };
     state.releaseDeck = { drawPile: ['leftArm'], discardPile: [] };
 
     flipCard(state, 'p0', rng, 1);
-    const result = flipCard(state, 'p0', rng, 2);
+    flipCard(state, 'p0', rng, 2);
+    const result = flipReleaseCard(state, 'p0', rng, 3);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.chanceDraw).toEqual({ playerId: 'p0', drawn: 'leftArm', outcome: 'unlocked', released: ['leftArm'] });
     expect(result.roundSummary!.cuffResult!.endedByChance).toBe(true);
     expect(state.phase).toBe('game_end');
     expect(state.winnerIds).toEqual(['p0']);
+  });
+
+  it('runs the guard event after the release card when the card after the chance was a guard card', () => {
+    const { state, rng } = startWithChance(12);
+    rigHands(state, { p0: cards('lucky', 'guard', 'bomb') });
+    state.players.p0!.cuffs = { locked: ['leftArm', 'rightArm'], held: [] };
+
+    expect(flipCard(state, 'p0', rng, 1).ok).toBe(true);
+    const second = flipCard(state, 'p0', rng, 2);
+    expect(second.ok && second.guardEvent).toBeNull();
+    expect(state.pendingGuardEvent).toBeNull();
+
+    const result = flipReleaseCard(state, 'p0', rng, 3);
+    expect(result.ok && result.guardEvent).not.toBeNull();
+    expect(state.pendingGuardEvent).not.toBeNull();
   });
 });
 
@@ -239,6 +352,15 @@ describe('full cuffs game simulation', () => {
                 expect(submitLuckyPlacement(state, id, forcedPosition(recipient.mainSeven) ?? 0, now).ok).toBe(true);
               }
             }
+            continue;
+          }
+          // ジャッジ演出の待ち時間中はめくれないので、時計を進める。
+          if (state.roundStartsAt !== null && now < state.roundStartsAt) {
+            now = state.roundStartsAt;
+          }
+          if (state.pendingReleaseDraw !== null) {
+            const next = state.pendingReleaseDraw.remainingPlayerIds[0]!;
+            expect(flipReleaseCard(state, next, rng, now).ok).toBe(true);
             continue;
           }
           if (state.pendingGuardEvent !== null) {
