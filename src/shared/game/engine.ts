@@ -345,20 +345,16 @@ function topSurvivors(survivors: readonly PlayerGameState[], score: (p: PlayerRo
 
 /**
  * 手錠ルールのラウンド終了処理(docs/RULE_SPEC.md §14)。
- * 生存者の中で①「残り最少」・②「捨て最多」に該当した人を決め、その人たちが手錠解除カードを1枚ずつ
- * (両方に該当しても1枚)めくるのを待つ状態(pendingReleaseDraw)にする。実際のドローはflipReleaseCardで行う。
- * 該当者がいなければそのまま次のラウンドへ。
- * `endedByChance`はチャンス効果で最後の手錠が外れた直後に呼ぶ場合で、①②の判定は行わずにゲームを終える。
+ * 生存者の中で「残り最少」に該当した人を決め、その人たちが手錠解除カードを1枚ずつめくるのを待つ状態
+ * (pendingReleaseDraw)にする。実際のドローはflipReleaseCardで行う。該当者がいなければそのまま次のラウンドへ。
+ * `endedByChance`はチャンス効果で最後の手錠が外れた直後に呼ぶ場合で、判定は行わずにゲームを終える。
  */
 function finishCuffsRound(state: GameState, rng: Rng, now: number, timedOut: boolean, endedByChance: boolean): RoundResolvedSummary {
   const players = state.playerOrder.map((id) => state.players[id] as PlayerGameState);
   const survivors = players.filter((p) => p.progress !== null && !p.progress.busted);
 
   const leastRemainingIds = endedByChance ? [] : topSurvivors(survivors, (pr) => -remainingSafeCount(pr));
-  // 生存者がめくった札は全て安全札なので、めくった枚数=このラウンドで捨てた安全札の枚数。
-  const mostDiscardedIds = endedByChance ? [] : topSurvivors(survivors, (pr) => pr.flippedCount);
-  const qualifierSet = new Set([...leastRemainingIds, ...mostDiscardedIds]);
-  const qualifierIds = state.playerOrder.filter((id) => qualifierSet.has(id));
+  const qualifierIds = state.playerOrder.filter((id) => leastRemainingIds.includes(id));
 
   const summary: RoundResolvedSummary = {
     roundNo: state.roundNo,
@@ -372,7 +368,7 @@ function finishCuffsRound(state: GameState, rng: Rng, now: number, timedOut: boo
       ...captureFinalHand(p),
     })),
     roundWinnerIds: qualifierIds,
-    cuffResult: { leastRemainingIds, mostDiscardedIds, endedByChance },
+    cuffResult: { leastRemainingIds, endedByChance },
     potBeforeSettlement: 0,
     bustOrder: [...state.bustOrder],
     potCarryOver: 0,

@@ -61,11 +61,9 @@ export interface RoundResolvedPlayerSummary {
 }
 
 export interface CuffRoundResult {
-  /** ①「残り最少」に該当した生存者(同数なら全員)。 */
+  /** 「残り最少」に該当した生存者(同数なら全員)。 */
   readonly leastRemainingIds: readonly string[];
-  /** ②「捨て最多」に該当した生存者(同数なら全員)。 */
-  readonly mostDiscardedIds: readonly string[];
-  /** チャンスカード経由で最後の手錠が外れ、ラウンド途中でゲームが終わった場合のみtrue(①②の判定は行わない)。 */
+  /** チャンスカード経由で最後の手錠が外れ、ラウンド途中でゲームが終わった場合のみtrue(残り最少の判定は行わない)。 */
   readonly endedByChance: boolean;
 }
 

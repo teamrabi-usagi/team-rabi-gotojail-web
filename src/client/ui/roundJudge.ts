@@ -21,7 +21,7 @@ function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
   return names.get(playerId) ?? '(不明なプレイヤー)';
 }
 
-/** 手錠ルールのジャッジ結果: ①②の該当者(この後、手錠解除カードを1枚ずつめくる)。 */
+/** 手錠ルールのジャッジ結果: 残り最少の該当者(この後、手錠解除カードを1枚ずつめくる)。 */
 function cuffAnnouncementHtml(result: CuffRoundResult, qualifierIds: readonly string[], prisonerOf: (playerId: string) => number): string {
   if (result.endedByChance) {
     return '<div>チャンスカードで最後の手錠が外れた!</div>';
@@ -29,14 +29,7 @@ function cuffAnnouncementHtml(result: CuffRoundResult, qualifierIds: readonly st
   if (qualifierIds.length === 0) {
     return '<div>今ラウンドは生存者なし…誰も手錠解除カードをめくれません</div>';
   }
-  return qualifierIds
-    .map((id) => {
-      const tags = [result.leastRemainingIds.includes(id) ? '残り最少' : null, result.mostDiscardedIds.includes(id) ? '捨て最多' : null]
-        .filter((t) => t !== null)
-        .join('・');
-      return `<div>囚人番号${prisonerOf(id)}番(${tags})!手錠解除カードを1枚めくれ!</div>`;
-    })
-    .join('');
+  return qualifierIds.map((id) => `<div>囚人番号${prisonerOf(id)}番(残り最少)!手錠解除カードを1枚めくれ!</div>`).join('');
 }
 
 export function showRoundJudge(

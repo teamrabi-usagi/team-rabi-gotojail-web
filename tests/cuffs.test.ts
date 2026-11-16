@@ -151,28 +151,27 @@ function rigHands(state: GameState, hands: Record<string, ReturnType<typeof card
 }
 
 describe('cuffs round end', () => {
-  it('waits for the "fewest remaining" / "most discarded" survivors to flip a release card each, excluding busted players', () => {
+  it('waits for the "fewest remaining" survivors to flip a release card each, excluding busted players and ignoring how many were flipped', () => {
     const rng = seededRng(6);
     const state = createGameState(makePlayerIds(3), rng, BASE, 0);
     rigHands(state, {
-      // p0: 5枚捨てて残り0 -> ①と②の両方(めくるのは1枚だけ)
-      p0: cards('plain', 'plain', 'plain', 'plain', 'plain', 'bomb', 'bomb'),
-      // p1: 1枚だけ捨てて停止、残り3 -> どちらでもない
-      p1: cards('plain', 'plain', 'plain', 'plain', 'bomb', 'bomb', 'bomb'),
+      // p0: 2枚捨てて残り0 -> 該当
+      p0: cards('plain', 'plain', 'bomb', 'bomb', 'bomb', 'bomb', 'bomb'),
+      // p1: 3枚捨てて(最多)停止、残り3 -> 捨てた枚数は判定に使わないので該当しない
+      p1: cards('plain', 'plain', 'plain', 'plain', 'plain', 'plain', 'bomb'),
       // p2: 爆弾で脱落 -> 判定対象外
       p2: cards('bomb', 'plain', 'plain', 'plain', 'plain', 'plain', 'plain'),
     });
 
-    for (let i = 0; i < 5; i++) flipCard(state, 'p0', rng, 1);
+    for (let i = 0; i < 2; i++) flipCard(state, 'p0', rng, 1);
     stop(state, 'p0', rng, 1);
-    flipCard(state, 'p1', rng, 1);
+    for (let i = 0; i < 3; i++) flipCard(state, 'p1', rng, 1);
     stop(state, 'p1', rng, 1);
     const result = flipCard(state, 'p2', rng, 1);
 
     expect(result.ok).toBe(true);
     const summary = result.ok ? result.roundSummary : null;
     expect(summary!.cuffResult!.leastRemainingIds).toEqual(['p0']);
-    expect(summary!.cuffResult!.mostDiscardedIds).toEqual(['p0']);
     expect(summary!.roundWinnerIds).toEqual(['p0']);
 
     // まだ誰もめくっていないので、手錠はそのまま。次のラウンドも始まらない。
