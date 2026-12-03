@@ -4,9 +4,9 @@ import {
   MAIN_HAND_SIZE,
   MAIN_POOL_BY_PLAYER_COUNT,
   dealMainPool,
-  distributeSafeNumbers,
   isAllBombs,
   mainPoolSizeFor,
+  plainSafeCountFor,
   shuffle,
   sortSafeFirst,
 } from '../src/shared/rules/deck.js';
@@ -14,49 +14,32 @@ import type { PlayerCount } from '../src/shared/types.js';
 import { seededRng } from './rng.js';
 import { card } from './cardHelpers.js';
 
-const PLAYER_COUNTS: readonly PlayerCount[] = [2, 3, 4, 5];
+const PLAYER_COUNTS: readonly PlayerCount[] = [2, 3, 4, 5, 6];
 
 describe('MAIN_POOL_BY_PLAYER_COUNT', () => {
-  it('totals match plainSafe+guardSafe+bomb and 7*n+HIDDEN_COUNT for every player count', () => {
+  it('totals match plain+guard+bomb and 7*n+HIDDEN_COUNT for every player count', () => {
     for (const n of PLAYER_COUNTS) {
       const comp = MAIN_POOL_BY_PLAYER_COUNT[n];
-      expect(comp.plainSafe + comp.guardSafe + comp.bomb).toBe(comp.total);
+      expect(plainSafeCountFor(n) + comp.guardSafe + comp.bomb).toBe(comp.total);
       expect(comp.total).toBe(MAIN_HAND_SIZE * n + HIDDEN_COUNT);
     }
   });
 
   it('guard cards are only used from 3 players up, and are always exactly 5 (one per number) when used', () => {
     expect(MAIN_POOL_BY_PLAYER_COUNT[2].guardSafe).toBe(0);
-    expect(MAIN_POOL_BY_PLAYER_COUNT[3].guardSafe).toBe(5);
-    expect(MAIN_POOL_BY_PLAYER_COUNT[4].guardSafe).toBe(5);
-    expect(MAIN_POOL_BY_PLAYER_COUNT[5].guardSafe).toBe(5);
-  });
-
-  it('matches the exact numbers agreed in the design conversation (safe:bomb ~= 1:1)', () => {
-    expect(MAIN_POOL_BY_PLAYER_COUNT).toEqual({
-      2: { total: 20, plainSafe: 10, guardSafe: 0, bomb: 10 },
-      3: { total: 27, plainSafe: 8, guardSafe: 5, bomb: 14 },
-      4: { total: 34, plainSafe: 12, guardSafe: 5, bomb: 17 },
-      5: { total: 41, plainSafe: 15, guardSafe: 5, bomb: 21 },
-    });
-  });
-});
-
-describe('distributeSafeNumbers', () => {
-  it('distributes as evenly as possible across 1..5, favoring lower numbers for the remainder', () => {
-    expect(distributeSafeNumbers(12)).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 5]);
-    expect(distributeSafeNumbers(15)).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5]);
-  });
-
-  it('always produces exactly `count` numbers, each within 1..5', () => {
-    for (const count of [11, 12, 15, 20]) {
-      const result = distributeSafeNumbers(count);
-      expect(result).toHaveLength(count);
-      for (const n of result) {
-        expect(n).toBeGreaterThanOrEqual(1);
-        expect(n).toBeLessThanOrEqual(5);
-      }
+    for (const n of [3, 4, 5, 6] as const) {
+      expect(MAIN_POOL_BY_PLAYER_COUNT[n].guardSafe).toBe(5);
     }
+  });
+
+  it('matches the ver6 table (plain per number 1..5 / guard / bomb)', () => {
+    expect(MAIN_POOL_BY_PLAYER_COUNT).toEqual({
+      2: { total: 20, plainByNumber: [2, 2, 2, 2, 2], guardSafe: 0, bomb: 10 },
+      3: { total: 27, plainByNumber: [2, 2, 2, 1, 1], guardSafe: 5, bomb: 14 },
+      4: { total: 34, plainByNumber: [3, 3, 2, 2, 2], guardSafe: 5, bomb: 17 },
+      5: { total: 41, plainByNumber: [3, 3, 3, 3, 3], guardSafe: 5, bomb: 21 },
+      6: { total: 48, plainByNumber: [4, 4, 4, 4, 3], guardSafe: 5, bomb: 24 },
+    });
   });
 });
 
@@ -100,7 +83,10 @@ describe('dealMainPool', () => {
       const comp = MAIN_POOL_BY_PLAYER_COUNT[n];
 
       expect(allCards).toHaveLength(mainPoolSizeFor(n));
-      expect(allCards.filter((c) => c.kind === 'plain')).toHaveLength(comp.plainSafe);
+      expect(allCards.filter((c) => c.kind === 'plain')).toHaveLength(plainSafeCountFor(n));
+      comp.plainByNumber.forEach((qty, i) => {
+        expect(allCards.filter((c) => c.kind === 'plain' && c.number === i + 1)).toHaveLength(qty);
+      });
       expect(allCards.filter((c) => c.kind === 'guard')).toHaveLength(comp.guardSafe);
       expect(allCards.filter((c) => c.kind === 'bomb')).toHaveLength(comp.bomb);
       // 看守カードが出る場合は必ず番号1〜5が1枚ずつ。

@@ -16,7 +16,7 @@ import type { PublicRoomState, RoomStatus } from '../../shared/types.js';
 import { hashReconnectToken } from './reconnectToken.js';
 
 export const MIN_PLAYERS = 2;
-export const MAX_PLAYERS = 5;
+export const MAX_PLAYERS = 6;
 
 export const MAX_NAME_LENGTH = 20;
 

@@ -10,7 +10,7 @@
  */
 
 import type { PublicGameState } from '../../shared/game/publicState.js';
-import type { CuffRoundResult, RoundResolvedSummary } from '../../shared/game/state.js';
+import type { RoundResolvedSummary } from '../../shared/game/state.js';
 import { cardArtSvg } from './cardArt.js';
 
 const REVEAL_START_DELAY = 0.7;
@@ -19,17 +19,6 @@ const OVERLAY_LIFETIME_MS = 4600;
 
 function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
   return names.get(playerId) ?? '(不明なプレイヤー)';
-}
-
-/** 手錠ルールのジャッジ結果: 残り最少の該当者(この後、手錠解除カードを1枚ずつめくる)。 */
-function cuffAnnouncementHtml(result: CuffRoundResult, qualifierIds: readonly string[], prisonerOf: (playerId: string) => number): string {
-  if (result.endedByChance) {
-    return '<div>チャンスカードで最後の手錠が外れた!</div>';
-  }
-  if (qualifierIds.length === 0) {
-    return '<div>今ラウンドは生存者なし…誰も手錠解除カードをめくれません</div>';
-  }
-  return qualifierIds.map((id) => `<div>囚人番号${prisonerOf(id)}番(残り最少)!手錠解除カードを1枚めくれ!</div>`).join('');
 }
 
 export function showRoundJudge(
@@ -67,20 +56,22 @@ export function showRoundJudge(
     const nameEl = document.createElement('div');
     nameEl.className = 'judge-player-name';
     const label = isSelf ? 'あなた' : nameFor(names, p.playerId);
-    nameEl.textContent = `囚人${prisonerNumber}番 ${label}${p.busted ? '(脱落)' : ''}`;
+    const survivedBomb = p.bombChanceReturned > 0 ? ' 💣生還−1' : '';
+    const place = p.rank === null ? '💥爆発' : `${p.rank}位(残りセーフ${p.remainingSafe}枚)${survivedBomb}`;
+    nameEl.textContent = `囚人${prisonerNumber}番 ${label}: ${place} → 刑期+${p.received}枚`;
     row.appendChild(nameEl);
 
     const cardsEl = document.createElement('div');
     cardsEl.className = 'judge-cards';
 
-    const boundaryLabel = p.busted ? '💥 ここで脱落' : 'ここでやめた';
+    const boundaryLabel = p.busted ? '💥<br>脱落' : 'ここで<br>やめた';
     const showBoundary = p.flippedCountAtEnd < p.finalHand.length;
 
     p.finalHand.forEach((card, idx) => {
       if (showBoundary && idx === p.flippedCountAtEnd) {
         const boundary = document.createElement('div');
         boundary.className = 'judge-flip-boundary';
-        boundary.textContent = boundaryLabel;
+        boundary.innerHTML = boundaryLabel;
         cardsEl.appendChild(boundary);
       }
 
@@ -88,7 +79,7 @@ export function showRoundJudge(
       const alreadyFlipped = idx < p.flippedCountAtEnd;
       cardEl.className =
         `hand-card hand-card--${card.kind} hand-card--mini${alreadyFlipped ? ' judge-card-already-flipped' : ' judge-card-reveal'}`;
-      cardEl.innerHTML = cardArtSvg(card.kind, card.number);
+      cardEl.innerHTML = cardArtSvg(card.kind, card.number, card.chanceRole ?? null);
       if (!alreadyFlipped) {
         const delay = REVEAL_START_DELAY + (idx - p.flippedCountAtEnd) * CARD_STAGGER;
         cardEl.style.animationDelay = `${delay}s`;
@@ -103,22 +94,19 @@ export function showRoundJudge(
 
   const announcement = document.createElement('div');
   announcement.className = 'judge-announcement';
-  const prisonerOf = (id: string): number => (players.find((pp) => pp.playerId === id)?.seat ?? 0) + 1;
-  if (summary.cuffResult !== null) {
-    announcement.innerHTML = cuffAnnouncementHtml(summary.cuffResult, summary.roundWinnerIds, prisonerOf);
-  } else if (summary.roundWinnerIds.length === 0) {
-    announcement.textContent = '今ラウンドは生存者なし…全員が脱落しました';
-  } else {
-    announcement.innerHTML = summary.roundWinnerIds
-      .map((id) => {
-        const playerMeta = players.find((pp) => pp.playerId === id);
-        const prisonerNumber = (playerMeta?.seat ?? 0) + 1;
-        const summaryRow = summary.players.find((p) => p.playerId === id);
-        const reduction = (summaryRow?.safeFlipConversion ?? 0) + (summaryRow?.roundWinnerBonusApplied === true ? 2 : 0);
-        return `<div>囚人番号${prisonerNumber}番!勝利!刑期${reduction}年を減刑!</div>`;
-      })
-      .join('');
-  }
+  const ordered = [...summary.players].sort((x, y) => (x.rank ?? Infinity) - (y.rank ?? Infinity));
+  const lines = ordered.map((p) => {
+    const prisonerNumber = (players.find((pp) => pp.playerId === p.playerId)?.seat ?? 0) + 1;
+    const place = p.rank === null ? '爆発' : `${p.rank}位`;
+    const notes = [
+      ...(p.chanceReturned > 0 ? [`チャンスで${p.chanceReturned}枚返した`] : []),
+      ...(p.bombChanceReturned > 0 ? [`ボムの中のチャンスを抱えて生還、${p.bombChanceReturned}枚返した`] : []),
+    ];
+    const returned = notes.length > 0 ? `(${notes.join('、')})` : '';
+    return `<div>囚人番号${prisonerNumber}番 ${place}:刑期+${p.received}枚 → ${p.sentence}枚${returned}</div>`;
+  });
+  const heading = summary.multiplier > 1 ? `<div>🔥 最終ラウンド ×${summary.multiplier}!</div>` : '';
+  announcement.innerHTML = heading + lines.join('');
   announcement.style.animationDelay = `${REVEAL_START_DELAY + 8 * CARD_STAGGER + 0.3}s`;
   modal.appendChild(announcement);
 

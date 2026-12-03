@@ -8,23 +8,21 @@
  */
 
 import type { HandsView, PlayerHandView } from '../../shared/game/handsView.js';
-import type { Ruleset } from '../../shared/types.js';
-import { cardArtSvg } from './cardArt.js';
+import type { ChanceRole } from '../../shared/types.js';
+import { cardArtSvg, CHANCE_ROLE_LABELS } from './cardArt.js';
 import { showBluffToast } from './bluffToast.js';
 
 /** playerId -> 直前に描画したflippedCount。新規めくりの検出にだけ使う。 */
 const lastFlippedCounts = new Map<string, number>();
 
-const CHANCE_MESSAGES: Readonly<Record<Ruleset, { readonly flip: string; readonly pending: string }>> = {
-  classic: {
-    flip: 'チャンス!次のカードをめくってセーフだったら刑期を2年減らせる!',
-    pending: '次のカードをめくったら刑期を2年減らせる…!',
-  },
-  cuffs: {
-    flip: 'チャンス!次のカードがセーフなら手錠解除カードを1枚めくれる!',
-    pending: '次のカードがセーフなら手錠が外れるかも…!',
-  },
+/** めくったチャンスカードの扱いごとの吹き出し(ボム扱いは爆発の演出に任せる)。 */
+const CHANCE_FLIP_MESSAGES: Readonly<Record<ChanceRole, string | null>> = {
+  chance: 'チャンス!次のカードがセーフなら刑期を1枚返せる!',
+  safe: 'チャンスカード…でもボムの直前だったので、ただのセーフ',
+  bomb: null,
 };
+
+const CHANCE_PENDING_MESSAGE = '次のカードがセーフなら刑期を1枚返せる…!';
 
 function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
   return names.get(playerId) ?? '(不明なプレイヤー)';
@@ -40,8 +38,12 @@ function renderCard(view: PlayerHandView['cards'][number], isMini: boolean, just
   const el = document.createElement('div');
   const sizeClass = isMini ? 'hand-card--mini' : '';
   if (view.revealed) {
-    el.className = `hand-card hand-card--${view.kind} ${sizeClass}${view.flipped ? ' hand-card--flipped' : ''}${justRevealed ? ' hand-card--discard-anim' : ''}`.trim();
-    el.innerHTML = cardArtSvg(view.kind, view.number);
+    const roleClass = view.chanceRole !== null ? ` hand-card--chance-${view.chanceRole}` : '';
+    el.className = `hand-card hand-card--${view.kind}${roleClass} ${sizeClass}${view.flipped ? ' hand-card--flipped' : ''}${justRevealed ? ' hand-card--discard-anim' : ''}`.trim();
+    el.innerHTML = cardArtSvg(view.kind, view.number, view.chanceRole);
+    if (view.chanceRole !== null) {
+      el.title = CHANCE_ROLE_LABELS[view.chanceRole];
+    }
   } else {
     el.className = `hand-card hand-card--hidden ${sizeClass}`.trim();
     el.innerHTML = cardArtSvg('hidden');
@@ -51,11 +53,11 @@ function renderCard(view: PlayerHandView['cards'][number], isMini: boolean, just
 
 interface RenderedSeat {
   readonly el: HTMLElement;
-  /** 新たにラッキーカードが公開された場合のみtrue。seatElがDOMに追加された後にトーストを出すため、呼び出し元へ伝搬する。 */
-  readonly justRevealedLucky: boolean;
+  /** 新たにチャンスカードが公開された場合のみ、その扱い。seatElがDOMに追加された後にトーストを出すため、呼び出し元へ伝搬する。 */
+  readonly justRevealedChance: ChanceRole | null;
 }
 
-function renderSeat(hand: PlayerHandView, isSelf: boolean, names: ReadonlyMap<string, string>, ruleset: Ruleset): RenderedSeat {
+function renderSeat(hand: PlayerHandView, isSelf: boolean, names: ReadonlyMap<string, string>): RenderedSeat {
   const seatEl = document.createElement('div');
   seatEl.className = `table-seat${isSelf ? ' you' : ''}`;
   seatEl.dataset.playerId = hand.playerId;
@@ -78,7 +80,7 @@ function renderSeat(hand: PlayerHandView, isSelf: boolean, names: ReadonlyMap<st
   if (hand.luckyBonusPending) {
     const chanceNote = document.createElement('div');
     chanceNote.className = 'meeple-bubble meeple-bubble--pending';
-    chanceNote.textContent = CHANCE_MESSAGES[ruleset].pending;
+    chanceNote.textContent = CHANCE_PENDING_MESSAGE;
     meepleWrap.appendChild(chanceNote);
   }
 
@@ -87,7 +89,7 @@ function renderSeat(hand: PlayerHandView, isSelf: boolean, names: ReadonlyMap<st
   const cardsEl = document.createElement('div');
   cardsEl.className = 'table-seat-cards';
 
-  let justRevealedLucky = false;
+  let justRevealedChance: ChanceRole | null = null;
 
   if (!hand.handReady) {
     const placeholder = document.createElement('div');
@@ -101,15 +103,15 @@ function renderSeat(hand: PlayerHandView, isSelf: boolean, names: ReadonlyMap<st
 
     hand.cards.forEach((card, idx) => {
       const justRevealed = newlyRevealedFrom !== null && idx >= newlyRevealedFrom && idx < hand.flippedCount;
-      if (justRevealed && card.revealed && card.kind === 'lucky') {
-        justRevealedLucky = true;
+      if (justRevealed && card.revealed && card.chanceRole !== null) {
+        justRevealedChance = card.chanceRole;
       }
       cardsEl.appendChild(renderCard(card, true, justRevealed));
     });
   }
 
   seatEl.appendChild(cardsEl);
-  return { el: seatEl, justRevealedLucky };
+  return { el: seatEl, justRevealedChance };
 }
 
 export function renderHandsView(
@@ -117,7 +119,6 @@ export function renderHandsView(
   view: HandsView,
   selfPlayerId: string,
   names: ReadonlyMap<string, string>,
-  ruleset: Ruleset,
 ): void {
   container.innerHTML = '';
   container.className = 'table-circle';
@@ -127,7 +128,7 @@ export function renderHandsView(
 
   view.hands.forEach((hand, i) => {
     const isSelf = hand.playerId === selfPlayerId;
-    const { el: seatEl, justRevealedLucky } = renderSeat(hand, isSelf, names, ruleset);
+    const { el: seatEl, justRevealedChance } = renderSeat(hand, isSelf, names);
 
     const offset = selfIndex === -1 ? i : i - selfIndex;
     const angle = -Math.PI / 2 + (2 * Math.PI * offset) / n;
@@ -139,8 +140,9 @@ export function renderHandsView(
     container.appendChild(seatEl);
 
     // トーストはseatElがDOMに追加された後でないと座席位置を取得できない。
-    if (justRevealedLucky) {
-      showBluffToast(hand.playerId, CHANCE_MESSAGES[ruleset].flip);
+    const chanceMessage = justRevealedChance !== null ? CHANCE_FLIP_MESSAGES[justRevealedChance] : null;
+    if (chanceMessage !== null) {
+      showBluffToast(hand.playerId, chanceMessage);
     }
   });
 }

@@ -84,4 +84,11 @@ describe('durable restart simulation (shared MemoryRoomRepository across GameMan
     expect(restoredGame?.phase).toBe('round_setup');
     expect(restoredGame?.playerOrder).toHaveLength(2);
   });
+
+  it('refuses to restore a game saved under a pre-ver6 ruleset', () => {
+    const gameManager = new GameManager(seededRng(13));
+    const legacy = { playerOrder: ['a', 'b'], ruleOptions: { ruleset: 'classic' } } as unknown as Parameters<GameManager['hydrateGame']>[1];
+    expect(gameManager.hydrateGame('ABCD', legacy)).toBe(false);
+    expect(gameManager.getGame('ABCD')).toBeUndefined();
+  });
 });

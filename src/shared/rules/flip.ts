@@ -1,21 +1,19 @@
 /**
- * 1人のプレイヤーの「めくり」進行の純粋ロジック(bust/stop/ラッキーボーナス消費)。
- * 典拠: docs/RULE_SPEC.md §ゲームの進行 / §ラッキーカード。
+ * 1人のプレイヤーの「めくり」進行の純粋ロジック(bust/stop/チャンス効果)。
+ * 典拠: docs/RULE_SPEC.md §5 / §7。
  */
 
-import type { Card } from '../types.js';
+import { actsAsBomb, type Card } from '../types.js';
 
 export interface PlayerRoundProgress {
-  /** 8枚(7枚のメインカード+ラッキー1枚、挿入後)。固定のめくり順。 */
+  /** 8枚(7枚のメインカード+チャンス1枚、挿入後)。固定のめくり順。 */
   readonly hand: readonly Card[];
   readonly flippedCount: number;
   readonly busted: boolean;
   readonly bustedAtFlipIndex: number | null;
   readonly stopped: boolean;
-  /** 直前にめくったのがラッキーカードで、まだボーナスが消費されていない。 */
+  /** 直前にめくったのが(チャンス扱いの)チャンスカードで、まだ効果が消費されていない。 */
   readonly luckyBonusPending: boolean;
-  /** このラウンドで実際に捨てた安全カードの重み付き合計(通常1、ボーナス時2)。 */
-  readonly weightedSafeCount: number;
 }
 
 export function createPlayerRoundProgress(hand: readonly Card[]): PlayerRoundProgress {
@@ -26,7 +24,6 @@ export function createPlayerRoundProgress(hand: readonly Card[]): PlayerRoundPro
     bustedAtFlipIndex: null,
     stopped: false,
     luckyBonusPending: false,
-    weightedSafeCount: 0,
   };
 }
 
@@ -40,6 +37,8 @@ export interface FlipResult {
   readonly progress: PlayerRoundProgress;
   readonly outcome: FlipOutcome;
   readonly flippedCard: Card;
+  /** 直前がチャンスで、この札がセーフだった(刑期を1枚返せる)。 */
+  readonly chanceRewarded: boolean;
 }
 
 export function flipNext(progress: PlayerRoundProgress): FlipResult {
@@ -54,7 +53,8 @@ export function flipNext(progress: PlayerRoundProgress): FlipResult {
   const card = progress.hand[index] as Card;
   const flippedCount = progress.flippedCount + 1;
 
-  if (card.kind === 'bomb') {
+  // ボム、またはボムの中に差し込まれたチャンスカード。
+  if (actsAsBomb(card)) {
     return {
       progress: {
         ...progress,
@@ -65,22 +65,20 @@ export function flipNext(progress: PlayerRoundProgress): FlipResult {
       },
       outcome: 'bomb',
       flippedCard: card,
+      chanceRewarded: false,
     };
   }
-
-  // 安全側(plain/guard/lucky)のフリップ。直前にラッキーのボーナスが立っていれば2個分。
-  const contribution = progress.luckyBonusPending ? 2 : 1;
 
   return {
     progress: {
       ...progress,
       flippedCount,
-      weightedSafeCount: progress.weightedSafeCount + contribution,
-      // このカード自身がラッキーなら、次の安全フリップのためにボーナスを立てる。
-      luckyBonusPending: card.kind === 'lucky',
+      // チャンス扱いのチャンスカードだけが、次のセーフ札で効果を発揮する(ボムの直前に入れたものはただのセーフ)。
+      luckyBonusPending: card.kind === 'lucky' && card.chanceRole === 'chance',
     },
     outcome: 'safe',
     flippedCard: card,
+    chanceRewarded: progress.luckyBonusPending,
   };
 }
 
@@ -91,7 +89,7 @@ export function stopFlipping(progress: PlayerRoundProgress): PlayerRoundProgress
   return { ...progress, stopped: true, luckyBonusPending: false };
 }
 
-/** 残っている(未オープンの)安全カードの枚数(ブランク+看守+ラッキー)。ラウンド勝者判定に使う。 */
+/** 残っている(未オープンの)セーフ札の枚数(ボム扱いのチャンスは含まない)。ラウンドの順位付けに使う。 */
 export function remainingSafeCount(progress: PlayerRoundProgress): number {
-  return progress.hand.slice(progress.flippedCount).filter((c) => c.kind !== 'bomb').length;
+  return progress.hand.slice(progress.flippedCount).filter((c) => !actsAsBomb(c)).length;
 }

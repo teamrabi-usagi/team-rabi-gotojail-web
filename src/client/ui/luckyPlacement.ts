@@ -1,15 +1,22 @@
 /**
- * ラッキーカード挿入(round_setupサブフェーズ)の対話UI。Phase 2の範囲。
+ * チャンスカード挿入(round_setupサブフェーズ)の対話UI。
  *
- * 自分が担当するのは「自分の次の座席(seat+1)%n」の手札へ、自分が引いたラッキーカードを
+ * 自分が担当するのは「自分の次の座席(seat+1)%n」の手札へ、自分が引いたチャンスカードを
  * 挿入する位置を選ぶこと。対象の手札の内容は`game:handsView`で既に見えている(自分の
- * 手札ではないため)。
+ * 手札ではないため)。差し込む位置ごとに、その札がチャンス/セーフ扱い/ボム扱いのどれになるかを
+ * スロットに表示する(めくる本人の画面にはこのパネルは出ない)。
  */
 
 import type { HandsView } from '../../shared/game/handsView.js';
-import type { Card, PlayerCount } from '../../shared/types.js';
-import { forcedPosition, luckyRecipientSeat } from '../../shared/rules/luckyPlacement.js';
-import { cardArtSvg } from './cardArt.js';
+import type { Card, ChanceRole, PlayerCount } from '../../shared/types.js';
+import { chancePlacementRole, forcedPosition, luckyRecipientSeat } from '../../shared/rules/luckyPlacement.js';
+import { cardArtSvg, CHANCE_ROLE_LABELS } from './cardArt.js';
+
+const SLOT_LABELS: Readonly<Record<ChanceRole, string>> = {
+  chance: 'チャンス',
+  safe: 'セーフ',
+  bomb: 'ボム',
+};
 
 export interface LuckyPlacementCallbacks {
   readonly onSubmit: (position: number) => void;
@@ -57,9 +64,22 @@ export function renderLuckyPlacement(
   const forced = forcedPosition(cards);
 
   const makeSlotButton = (position: number): HTMLButtonElement => {
+    const role = chancePlacementRole(cards, position);
     const slot = document.createElement('button');
-    slot.className = 'lucky-slot';
-    slot.textContent = '▸';
+    slot.className = `lucky-slot lucky-slot--${role}`;
+    slot.title = CHANCE_ROLE_LABELS[role];
+    const arrow = document.createElement('span');
+    arrow.textContent = '▸';
+    slot.appendChild(arrow);
+    const label = document.createElement('small');
+    label.textContent = SLOT_LABELS[role];
+    slot.appendChild(label);
+    if (role === 'bomb') {
+      // 入れられた人が生き残ったら、精算時に刑期を1枚返せる。
+      const note = document.createElement('small');
+      note.textContent = '生還-1';
+      slot.appendChild(note);
+    }
     slot.disabled = forced !== null && forced !== position;
     slot.addEventListener('click', () => callbacks.onSubmit(position));
     return slot;
@@ -75,6 +95,12 @@ export function renderLuckyPlacement(
   });
 
   container.appendChild(row);
+
+  const legend = document.createElement('div');
+  legend.className = 'lucky-placement-legend';
+  legend.textContent =
+    'めくるのは左から。チャンス=次の札がセーフなら刑期を1枚返せる / セーフ=ボムの直前、ただのセーフ札 / ボム=ボムの中、めくったら爆発。ただし相手がこのラウンドを生き残ったら、精算時に刑期をさらに1枚返せる';
+  container.appendChild(legend);
 
   if (forced !== null) {
     const note = document.createElement('div');

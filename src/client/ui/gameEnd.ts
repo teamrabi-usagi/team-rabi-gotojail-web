@@ -1,5 +1,5 @@
 /**
- * ゲーム終了演出。ゲーム終了後、ワースト(残り刑期・残り手錠が多い順)からベストへ、
+ * ゲーム終了演出。ゲーム終了後、ワースト(刑期が多い順)からベストへ、
  * 1人ずつ判決を言い渡すようにCSSアニメーションで順番に明かし、最後に勝者を
  * 紙吹雪(にんじん)付きで祝う。`game_end`フェーズに入った瞬間に1度だけ構築される
  * (main.tsがgame:endedを受けてのみ再描画をトリガーするため、演出の途中で
@@ -7,6 +7,7 @@
  */
 
 import type { PublicGameState } from '../../shared/game/publicState.js';
+import { finalStandingRanks } from '../../shared/rules/roundResolution.js';
 
 function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
   return names.get(playerId) ?? '(不明なプレイヤー)';
@@ -14,29 +15,20 @@ function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
 
 interface StandingRow {
   readonly playerId: string;
-  /** 少ないほど良い値。classicは残り刑期①、手錠ルールは残っている手錠の数。 */
-  readonly score: number;
+  readonly sentence: number;
+  readonly finalRoundReceived: number;
   readonly rank: number;
 }
 
-function scoreOf(p: PublicGameState['players'][number]): number {
-  return p.cuffs !== null ? p.cuffs.locked.length : p.zone1;
-}
-
+/** 刑期が少ない順、同数なら最終ラウンドで受け取った枚数が少ない順(サーバーの勝者判定と同じ)。 */
 function computeStandings(players: PublicGameState['players']): StandingRow[] {
-  const sorted = [...players].sort((a, b) => scoreOf(a) - scoreOf(b));
-  const rows: StandingRow[] = [];
-  let rank = 0;
-  let lastScore: number | null = null;
-  sorted.forEach((p, idx) => {
-    const score = scoreOf(p);
-    if (lastScore === null || score !== lastScore) {
-      rank = idx + 1;
-      lastScore = score;
-    }
-    rows.push({ playerId: p.playerId, score, rank });
-  });
-  return rows;
+  const inputs = players.map((p) => ({
+    playerId: p.playerId,
+    sentence: p.sentence,
+    finalRoundReceived: p.receivedByRound[p.receivedByRound.length - 1] ?? 0,
+  }));
+  const ranks = finalStandingRanks(inputs);
+  return inputs.map((p, i) => ({ ...p, rank: ranks[i] as number })).sort((x, y) => x.rank - y.rank);
 }
 
 const STAGGER_SECONDS = 0.5;
@@ -87,7 +79,7 @@ function buildNextGamePanel(
   const readyNames = ready.map((id) => (id === selfPlayerId ? 'あなた' : nameFor(names, id)));
   status.textContent =
     `準備OK ${ready.length} / ${gameState.players.length}人${readyNames.length > 0 ? `(${readyNames.join(', ')})` : ''}` +
-    ' ※全員が押すと、同じメンバー・同じルールで次のゲームが始まります(切断中の人は待ちません)';
+    ' ※全員が押すと、同じメンバーで次のゲームが始まります(切断中の人は待ちません)';
   panel.appendChild(status);
 
   return panel;
@@ -136,7 +128,7 @@ export function renderGameEnd(
   list.className = 'standings';
   worstFirst.forEach((row, i) => {
     const isSelf = row.playerId === selfPlayerId;
-    const isWinner = row.rank === 1;
+    const isWinner = winnerIds.includes(row.playerId);
 
     const rowEl = document.createElement('div');
     rowEl.className = `standing-row${isWinner ? ' standing-row--winner' : ''}${isSelf ? ' standing-row--you' : ''}`;
@@ -153,8 +145,8 @@ export function renderGameEnd(
     rowEl.appendChild(nameEl);
 
     const zoneEl = document.createElement('span');
-    zoneEl.className = 'standing-zone1';
-    zoneEl.textContent = gameState.ruleOptions.ruleset === 'cuffs' ? `残り手錠${row.score}個` : `残り刑期①${row.score}`;
+    zoneEl.className = 'standing-sentence';
+    zoneEl.textContent = `刑期${row.sentence}枚(最終ラウンド+${row.finalRoundReceived})`;
     rowEl.appendChild(zoneEl);
 
     list.appendChild(rowEl);

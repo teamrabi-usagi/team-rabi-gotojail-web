@@ -1,83 +1,88 @@
 /**
- * ラウンド終了時の①②精算をまとめる純粋関数。
- * 典拠: docs/RULE_SPEC.md §ラウンドの終了と処理。
+ * ラウンド終了時の順位付けと、受け取る刑期トークンの計算(純粋関数)。
+ * 典拠: docs/RULE_SPEC.md §9。
  *
- * 順序: 1. 安全フリップ変換(①→②) 2. ラウンド勝者ボーナス(①→②、同立可)
- *       3. 座(アンティ)精算(bust順に①へ加算)
+ * 生存者は「残りのセーフ枚数」が少ない順に順位を付ける(同数は同順位で次を飛ばす: 1,1,3)。
+ * r位は (r−1)×倍率 枚、爆発した人は (人数−1)×倍率 枚を受け取る。倍率は最終ラウンドだけ3、それ以外は1。
+ * ボムの中に差し込まれたチャンス(ボム扱い)を手札に持ったまま生き残った人は、さらに1枚返せる(倍率はかけない)。
  */
 
-import { moveZone1ToZone2, receiveAntePayout, type PlayerTokens } from './tokens.js';
-import { settleBustPayouts } from './ante.js';
 import { remainingSafeCount, type PlayerRoundProgress } from './flip.js';
 
-export const ROUND_WINNER_BONUS = 2;
+/** ボム扱いのチャンスを抱えたまま生き残ったときに返せる枚数(最終ラウンドでも倍率はかけない)。 */
+export const BOMB_CHANCE_SURVIVAL_RETURN = 1;
+
+export const TOTAL_ROUNDS = 4;
+export const FINAL_ROUND_MULTIPLIER = 3;
+
+export function roundMultiplier(roundNo: number): number {
+  return roundNo >= TOTAL_ROUNDS ? FINAL_ROUND_MULTIPLIER : 1;
+}
 
 export interface RoundPlayerInput {
   readonly playerId: string;
-  readonly tokens: PlayerTokens;
   readonly progress: PlayerRoundProgress;
 }
 
 export interface RoundPlayerResult {
   readonly playerId: string;
-  readonly tokens: PlayerTokens;
-  readonly safeFlipConversion: number;
-  readonly roundWinnerBonusApplied: boolean;
-  readonly antePayout: number;
+  readonly busted: boolean;
+  /** 生存者の順位(1始まり、同数は同順位)。爆発した人はnull。 */
+  readonly rank: number | null;
+  /** 残りのセーフ枚数(爆発した人も参考値として数える)。 */
+  readonly remainingSafe: number;
+  /** このラウンドで受け取る刑期トークンの枚数。 */
+  readonly received: number;
+  /** ボム扱いのチャンスを抱えたまま生き残ったので返せる枚数(0か1)。手元の枚数による0floorは呼び出し側で行う。 */
+  readonly bombChanceReturn: number;
 }
 
-export interface ResolveRoundResult {
-  readonly players: readonly RoundPlayerResult[];
-  readonly roundWinnerIds: readonly string[];
-  readonly potRemaining: number;
+/** 少ない順の競技順位(1,1,3)。valuesと同じ並びで返す。 */
+export function competitionRanks(values: readonly number[]): number[] {
+  return values.map((v) => 1 + values.filter((other) => other < v).length);
 }
 
-export function resolveRound(
-  inputs: readonly RoundPlayerInput[],
-  potAtRoundStart: number,
-  bustOrder: readonly string[],
-): ResolveRoundResult {
-  // 1. 安全フリップ変換(① -> ②)。bustした人も、bustするまでに実際に捨てた分はそのまま適用する。
-  const afterConversion = inputs.map((input) => ({
-    playerId: input.playerId,
-    tokens: moveZone1ToZone2(input.tokens, input.progress.weightedSafeCount),
-    progress: input.progress,
-    safeFlipConversion: input.progress.weightedSafeCount,
-  }));
+/** inputsは座席順。返り値も同じ並び。 */
+export function resolveRound(inputs: readonly RoundPlayerInput[], roundNo: number): RoundPlayerResult[] {
+  const n = inputs.length;
+  const multiplier = roundMultiplier(roundNo);
+  const survivors = inputs.filter((p) => !p.progress.busted);
+  const ranks = competitionRanks(survivors.map((p) => remainingSafeCount(p.progress)));
+  const rankById = new Map(survivors.map((p, i) => [p.playerId, ranks[i] as number]));
 
-  // 2. ラウンド勝者判定: bustしていない生存者の中で、残っている安全カードが最少の人(同立可)。
-  const survivors = afterConversion.filter((p) => !p.progress.busted);
-  let roundWinnerIds: readonly string[] = [];
-  if (survivors.length > 0) {
-    const remainingCounts = survivors.map((p) => remainingSafeCount(p.progress));
-    const minRemaining = Math.min(...remainingCounts);
-    roundWinnerIds = survivors.filter((p) => remainingSafeCount(p.progress) === minRemaining).map((p) => p.playerId);
-  }
-  const winnerSet = new Set(roundWinnerIds);
-
-  const afterBonus = afterConversion.map((p) => {
-    const isWinner = winnerSet.has(p.playerId);
-    return {
-      ...p,
-      tokens: isWinner ? moveZone1ToZone2(p.tokens, ROUND_WINNER_BONUS) : p.tokens,
-      roundWinnerBonusApplied: isWinner,
-    };
-  });
-
-  // 3. 座(アンティ)精算: bust順に切り上げ半分を①へ加算。
-  const { payouts, potRemaining } = settleBustPayouts(potAtRoundStart, bustOrder);
-  const payoutByPlayer = new Map<string, number>(payouts.map((p) => [p.playerId, p.amount]));
-
-  const players: RoundPlayerResult[] = afterBonus.map((p) => {
-    const antePayout = payoutByPlayer.get(p.playerId) ?? 0;
+  return inputs.map((p) => {
+    const rank = rankById.get(p.playerId) ?? null;
     return {
       playerId: p.playerId,
-      tokens: antePayout > 0 ? receiveAntePayout(p.tokens, antePayout) : p.tokens,
-      safeFlipConversion: p.safeFlipConversion,
-      roundWinnerBonusApplied: p.roundWinnerBonusApplied,
-      antePayout,
+      busted: p.progress.busted,
+      rank,
+      remainingSafe: remainingSafeCount(p.progress),
+      received: (rank === null ? n - 1 : rank - 1) * multiplier,
+      bombChanceReturn: rank !== null && p.progress.hand.some((c) => c.kind === 'lucky' && c.chanceRole === 'bomb') ? BOMB_CHANCE_SURVIVAL_RETURN : 0,
     };
   });
+}
 
-  return { players, roundWinnerIds, potRemaining };
+export interface FinalStandingInput {
+  readonly playerId: string;
+  readonly sentence: number;
+  /** 最終ラウンドで受け取った枚数(タイブレーク用)。 */
+  readonly finalRoundReceived: number;
+}
+
+/** 刑期が少ない順、同じなら最終ラウンドで受け取った枚数が少ない順の順位(1,1,3)。 */
+export function finalStandingRanks(inputs: readonly FinalStandingInput[]): number[] {
+  return inputs.map(
+    (p) =>
+      1 +
+      inputs.filter(
+        (o) => o.sentence < p.sentence || (o.sentence === p.sentence && o.finalRoundReceived < p.finalRoundReceived),
+      ).length,
+  );
+}
+
+/** 勝者(同時優勝あり)。 */
+export function decideWinners(inputs: readonly FinalStandingInput[]): string[] {
+  const ranks = finalStandingRanks(inputs);
+  return inputs.filter((_, i) => ranks[i] === 1).map((p) => p.playerId);
 }

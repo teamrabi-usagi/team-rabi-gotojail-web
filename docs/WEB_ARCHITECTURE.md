@@ -45,7 +45,7 @@ Express + Socket.IO  ← サーバー権威。ルールの判定はすべてこ�
 ## 2. ルーム(`src/server/rooms/roomStore.ts`)
 
 ルームコード(4文字、紛らわしい文字を除く英数字)+表示名+reconnect token
-(`sessionStorage`、タブごとに分離)のロビーモデル。最小2人・最大5人。
+(`sessionStorage`、タブごとに分離)のロビーモデル。最小2人・最大6人(正式は3〜6人、2人はおまけルール)。
 `reconnectTokenHash`はSHA-256 hashのみ保持し、raw tokenは生成した瞬間だけ本人へ返す。
 
 1 socket = 1 room = 1 playerを`socketBindings`で明示的に管理する。reconnectで別socketが
@@ -55,7 +55,7 @@ Express + Socket.IO  ← サーバー権威。ルールの判定はすべてこ�
 ## 3. ゲームセッション(`src/server/game/gameManager.ts`)
 
 ルームごとに1つの`GameState`(`src/shared/game/state.ts`)をin-memoryで保持する。
-host判定・人数制約(2〜5)・lobbyからの開始条件はここで確認し、ルールそのもの
+host判定・人数制約(2〜6)・lobbyからの開始条件はここで確認し、ルールそのもの
 (カード構成・ラッキー挿入・めくり・看守イベント・ラウンド精算)は`src/shared/game/engine.ts`
 (とその先の`src/shared/rules/*.ts`)に委譲する。
 
@@ -76,7 +76,7 @@ host判定・人数制約(2〜5)・lobbyからの開始条件はここで確認�
 | `room:join` | `{ code, name }` | |
 | `room:reconnect` | `{ code, reconnectToken }` | |
 | `room:leave` | — | |
-| `game:start` | — | hostのみ。lobby中の2〜5人room |
+| `game:start` | — | hostのみ。lobby中の2〜6人room(ルールはver6のみ、選択なし) |
 | `game:luckyPlacement:submit` | `{ position }` | 座席iの持ち主が座席(i+1)%nの手札への挿入位置を選ぶ |
 | `game:flip` | — | 自分の手札の次の1枚をめくる(手番順なし)。看守イベント回答待ち中は全員拒否される |
 | `game:stop` | — | このラウンドはこれ以上めくらない。看守イベント回答待ち中は全員拒否される |
@@ -95,8 +95,8 @@ host判定・人数制約(2〜5)・lobbyからの開始条件はここで確認�
 | `game:handsView` | **本人のsocketへの個別emit限定** | §5参照。`io.to(room).emit`には絶対に載せない |
 | `game:guardEvent:triggered` | ルーム全員 | 看守付きブランクがめくられ、進行が一時停止したことの公開イベント |
 | `game:guardEvent:resolved` | ルーム全員 | 対象者が回答し、タイマーが再開したことの公開イベント |
-| `game:round:resolved` | ルーム全員 | ラウンド精算の一時的な表示用サマリ(GameStateには保存されない)。各プレイヤーの`finalHand`(そのラウンドの最終8枚、自分の分も含む)を一斉公開演出用に含む |
-| `game:ended` | ルーム全員 | ①=0に最初に到達した時点、または4ラウンド終了時(フォールバック)。同率優勝あり |
+| `game:round:resolved` | ルーム全員 | ラウンド精算(順位・受け取った刑期・倍率)の一時的な表示用サマリ(GameStateには保存されない)。各プレイヤーの`finalHand`(そのラウンドの最終8枚、自分の分も含む)を一斉公開演出用に含む |
+| `game:ended` | ルーム全員 | 4ラウンド終了時。刑期最少→最終ラウンドの受け取りが少ない順、それでも同じなら同率優勝 |
 | `chat:message` | ルーム全員 | |
 
 ## 5. 個別視点の手札ビュー(`src/shared/game/handsView.ts`)— 最重要

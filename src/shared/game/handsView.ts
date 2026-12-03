@@ -4,14 +4,21 @@
  *
  * 自分の手札は、自分がまだめくっていないカードだけ`revealed:false`になる。
  * 他プレイヤーの手札、および自分が既にめくったカードはそのまま見える。
- * round_setup中(まだラッキー挿入が済んでいない)はmainSeven(7枚)だけをこの規則で見せる。
+ * round_setup中(まだチャンス挿入が済んでいない)はmainSeven(7枚)だけをこの規則で見せる。
  */
 
-import type { CardKind } from '../types.js';
+import type { Card, CardKind, ChanceRole } from '../types.js';
 import type { GameState, PlayerGameState } from './state.js';
 
 export type HandCardView =
-  | { readonly revealed: true; readonly kind: CardKind; readonly number: number | null; readonly flipped: boolean }
+  | {
+      readonly revealed: true;
+      readonly kind: CardKind;
+      readonly number: number | null;
+      readonly flipped: boolean;
+      /** チャンスカードのみ。差し込まれた位置で決まった扱い(他人の手札・めくった後の自分の札で見える)。 */
+      readonly chanceRole: ChanceRole | null;
+    }
   | { readonly revealed: false };
 
 export interface PlayerHandView {
@@ -23,9 +30,9 @@ export interface PlayerHandView {
   readonly busted: boolean;
   readonly bustedAtFlipIndex: number | null;
   readonly stopped: boolean;
-  /** ラッキー挿入が済み、8枚の最終手札が確定しているか(round_setup中はfalse)。 */
+  /** チャンス挿入が済み、8枚の最終手札が確定しているか(round_setup中はfalse)。 */
   readonly handReady: boolean;
-  /** 直前にラッキーカードをめくり、次の安全カードが2個分になるボーナスが未消費のまま残っているか。 */
+  /** 直前にチャンス扱いのチャンスカードをめくり、次の札がセーフなら刑期を1枚返せる状態か。 */
   readonly luckyBonusPending: boolean;
 }
 
@@ -34,9 +41,9 @@ export interface HandsView {
   readonly hands: readonly PlayerHandView[];
 }
 
-function maskCard(kind: CardKind, number: number | null, flipped: boolean, isOwnHand: boolean): HandCardView {
+function maskCard(card: Card, flipped: boolean, isOwnHand: boolean): HandCardView {
   if (!isOwnHand || flipped) {
-    return { revealed: true, kind, number, flipped };
+    return { revealed: true, kind: card.kind, number: card.number, flipped, chanceRole: card.chanceRole ?? null };
   }
   return { revealed: false };
 }
@@ -49,7 +56,7 @@ function toHandViewForPlayer(player: PlayerGameState, viewerPlayerId: string): P
       playerId: player.playerId,
       seat: player.seat,
       cardCount: player.mainSeven.length,
-      cards: player.mainSeven.map((card) => maskCard(card.kind, card.number, false, isOwnHand)),
+      cards: player.mainSeven.map((card) => maskCard(card, false, isOwnHand)),
       flippedCount: 0,
       busted: false,
       bustedAtFlipIndex: null,
@@ -66,7 +73,7 @@ function toHandViewForPlayer(player: PlayerGameState, viewerPlayerId: string): P
     playerId: player.playerId,
     seat: player.seat,
     cardCount: player.hand.length,
-    cards: player.hand.map((card, idx) => maskCard(card.kind, card.number, idx < flippedCount, isOwnHand)),
+    cards: player.hand.map((card, idx) => maskCard(card, idx < flippedCount, isOwnHand)),
     flippedCount,
     busted: progress?.busted ?? false,
     bustedAtFlipIndex: progress?.bustedAtFlipIndex ?? null,

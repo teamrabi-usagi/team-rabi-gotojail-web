@@ -3,7 +3,7 @@ import { RoomStore, type Room } from '../src/server/rooms/roomStore.js';
 import { GameManager } from '../src/server/game/gameManager.js';
 import { seededRng } from './rng.js';
 
-/** 3人が接続中のルームで、手錠ルールのゲームを開始し、結果発表(game_end)まで飛ばす。 */
+/** 3人が接続中のルームでゲームを開始し、結果発表(game_end)まで飛ばす。 */
 function setupFinishedGame(): { room: Room; gameManager: GameManager; ids: string[] } {
   const store = new RoomStore();
   const gameManager = new GameManager(seededRng(31));
@@ -17,7 +17,7 @@ function setupFinishedGame(): { room: Room; gameManager: GameManager; ids: strin
     p.socketId = `socket-${i}`;
   });
 
-  const start = gameManager.startGame(room, created.value.player.id, { ruleset: 'cuffs', chanceCards: false, fiveCuffs: true });
+  const start = gameManager.startGame(room, created.value.player.id);
   if (!start.ok) throw new Error('unreachable');
   const state = start.value;
   state.phase = 'game_end';
@@ -27,7 +27,7 @@ function setupFinishedGame(): { room: Room; gameManager: GameManager; ids: strin
 }
 
 describe('next game after the result screen', () => {
-  it('waits until every connected player presses the button, then starts a fresh game with the same seats and rules', () => {
+  it('waits until every connected player presses the button, then starts a fresh game with the same seats', () => {
     const { room, gameManager, ids } = setupFinishedGame();
     const before = gameManager.getGame(room.code)!;
 
@@ -42,14 +42,14 @@ describe('next game after the result screen', () => {
 
     const next = gameManager.getGame(room.code)!;
     expect(next).not.toBe(before);
-    expect(next.phase).toBe('round_active');
+    expect(next.phase).toBe('round_setup');
     expect(next.roundNo).toBe(1);
     expect(next.winnerIds).toBeNull();
     expect(next.nextGameReadyIds).toEqual([]);
     expect(next.playerOrder).toEqual(before.playerOrder);
-    expect(next.ruleOptions).toEqual(before.ruleOptions);
     for (const id of ids) {
-      expect(next.players[id]!.cuffs!.locked).toHaveLength(5);
+      expect(next.players[id]!.sentence).toBe(4);
+      expect(next.players[id]!.receivedByRound).toEqual([]);
     }
   });
 
@@ -60,7 +60,7 @@ describe('next game after the result screen', () => {
 
     room.players[2]!.socketId = null;
     expect(gameManager.startNextGameIfAllReady(room)).toBe(true);
-    expect(gameManager.getGame(room.code)!.phase).toBe('round_active');
+    expect(gameManager.getGame(room.code)!.phase).toBe('round_setup');
   });
 
   it('rejects the button outside the result screen', () => {

@@ -6,22 +6,20 @@
  * ルールそのものはengine.tsから動かさない。
  */
 
-import { CLASSIC_RULES, normalizeRuleOptions, type Rng } from '../../shared/types.js';
+import type { Rng } from '../../shared/types.js';
 import {
   createGameState,
   flipCard,
-  flipReleaseCard,
   markReadyForNextGame,
   respondToGuardEvent,
   stop,
   submitLuckyPlacement,
   type EngineResult,
   type FlipCardResult,
-  type FlipReleaseCardResult,
   type RespondToGuardEventResult,
   type StopResult,
 } from '../../shared/game/engine.js';
-import type { GameState } from '../../shared/game/state.js';
+import { RULES_VERSION, type GameState } from '../../shared/game/state.js';
 import { MAX_PLAYERS, MIN_PLAYERS, type Room, type StoreResult } from '../rooms/roomStore.js';
 
 function fail<T>(code: string, message: string): StoreResult<T> {
@@ -48,36 +46,23 @@ export class GameManager {
     return [...this.games.keys()];
   }
 
-  /** durable snapshotから復元したGameStateを、process内のin-memory Mapへ直接挿入する(Phase 5)。 */
-  hydrateGame(code: string, state: GameState): void {
+  /**
+   * durable snapshotから復元したGameStateを、process内のin-memory Mapへ直接挿入する(Phase 5)。
+   * ver6より前のルールで保存されたゲームは復元できないのでfalseを返す(呼び出し側でルームをlobbyに戻す)。
+   */
+  hydrateGame(code: string, state: GameState): boolean {
     if (this.games.has(code)) {
-      return;
+      return true;
     }
-    // ルール選択・次のゲームへの導入前に保存されたsnapshotには、その分のフィールドが無い。既定値で補う。
-    const legacy = state as Partial<GameState>;
-    if (legacy.nextGameReadyIds === undefined) {
-      state.nextGameReadyIds = [];
-    }
-    if (legacy.roundStartsAt === undefined) {
-      state.roundStartsAt = null;
-    }
-    if (legacy.pendingReleaseDraw === undefined) {
-      state.pendingReleaseDraw = null;
-    }
-    if (legacy.ruleOptions === undefined) {
-      Object.assign(state, { ruleOptions: CLASSIC_RULES, releaseDeck: null });
-      for (const id of state.playerOrder) {
-        const player = state.players[id];
-        if (player !== undefined && player.cuffs === undefined) {
-          player.cuffs = null;
-        }
-      }
+    if ((state as Partial<GameState>).rulesVersion !== RULES_VERSION) {
+      return false;
     }
     this.games.set(code, state);
+    return true;
   }
 
-  /** ゲーム開始。hostのみ・lobby中のみ・2〜5人のみ・二重開始不可。`rawOptions`は未検証のクライアント入力。 */
-  startGame(room: Room, requestingPlayerId: string, rawOptions?: unknown, now: number = Date.now()): StoreResult<GameState> {
+  /** ゲーム開始。hostのみ・lobby中のみ・2〜6人のみ・二重開始不可。 */
+  startGame(room: Room, requestingPlayerId: string): StoreResult<GameState> {
     if (room.status !== 'lobby') {
       return fail('INVALID_PHASE', 'このルームはすでに開始しているか終了しています');
     }
@@ -92,7 +77,7 @@ export class GameManager {
     }
 
     const playerIds = room.players.map((p) => p.id);
-    const state = createGameState(playerIds, this.rng, normalizeRuleOptions(rawOptions), now);
+    const state = createGameState(playerIds, this.rng);
 
     this.games.set(room.code, state);
     room.status = 'playing';
@@ -125,7 +110,7 @@ export class GameManager {
   }
 
   /** 結果発表中に「次のゲームへ」を押す。押した結果、全員が揃って次のゲームが始まったらrestarted=true。 */
-  readyForNextGame(room: Room, playerId: string, now: number = Date.now()): StoreResult<{ restarted: boolean }> {
+  readyForNextGame(room: Room, playerId: string): StoreResult<{ restarted: boolean }> {
     const state = this.games.get(room.code);
     if (state === undefined) {
       return fail('NO_GAME', 'このルームはまだゲームを開始していません');
@@ -134,15 +119,15 @@ export class GameManager {
     if (!result.ok) {
       return fail(result.code, result.message);
     }
-    return { ok: true, value: { restarted: this.startNextGameIfAllReady(room, now) } };
+    return { ok: true, value: { restarted: this.startNextGameIfAllReady(room) } };
   }
 
   /**
-   * 接続中の全員が「次のゲームへ」を押していれば、同じ座席順・同じルールで新しいゲームを始める。
+   * 接続中の全員が「次のゲームへ」を押していれば、同じ座席順で新しいゲームを始める。
    * 切断中の人は待たない(切断したままだと誰も先へ進めなくなるため)。座席は残るので、戻れば次のゲームに参加できる。
    * 切断で条件が揃うこともあるので、disconnect時にも呼ぶ。
    */
-  startNextGameIfAllReady(room: Room, now: number = Date.now()): boolean {
+  startNextGameIfAllReady(room: Room): boolean {
     const state = this.games.get(room.code);
     if (state === undefined || state.phase !== 'game_end') {
       return false;
@@ -151,16 +136,8 @@ export class GameManager {
     if (connected.length === 0 || !connected.every((p) => state.nextGameReadyIds.includes(p.id))) {
       return false;
     }
-    this.games.set(room.code, createGameState(state.playerOrder, this.rng, state.ruleOptions, now));
+    this.games.set(room.code, createGameState(state.playerOrder, this.rng));
     return true;
-  }
-
-  flipReleaseCard(room: Room, playerId: string, now: number = Date.now()): FlipReleaseCardResult {
-    const state = this.games.get(room.code);
-    if (state === undefined) {
-      return { ok: false, code: 'NO_GAME', message: 'このルームはまだゲームを開始していません' };
-    }
-    return flipReleaseCard(state, playerId, this.rng, now);
   }
 
   respondToGuardEvent(room: Room, playerId: string, count: number, now: number = Date.now()): RespondToGuardEventResult {

@@ -66,10 +66,12 @@ export function registerSocketHandlers(
       return;
     }
 
-    store.hydrateRoom(hydrateRoomFromSnapshot(snapshot.room));
-    if (snapshot.game !== null) {
-      gameManager.hydrateGame(code, snapshot.game);
+    const room = hydrateRoomFromSnapshot(snapshot.room);
+    // ver6より前のルールで保存されたゲームは続けられないので、ルームだけ待合室に戻す。
+    if (snapshot.game !== null && !gameManager.hydrateGame(code, snapshot.game)) {
+      room.status = 'lobby';
     }
+    store.hydrateRoom(room);
   }
 
   /** 現在のroom(+あればGameState)のsnapshotをdurable storageへ保存する。失敗時はfalseを返す。 */
@@ -155,36 +157,6 @@ export function registerSocketHandlers(
       }
     });
 
-    socket.on('game:release:flip', async () => {
-      const binding = store.getBySocket(socket.id);
-      if (binding === null) {
-        socket.emit('game:error', NOT_IN_ROOM_ERROR);
-        return;
-      }
-
-      const result = gameManager.flipReleaseCard(binding.room, binding.player.id);
-      if (!result.ok) {
-        socket.emit('game:error', { code: result.code, message: result.message });
-        return;
-      }
-
-      if (!(await persist(binding.room))) {
-        socket.emit('game:error', PERSISTENCE_FAILED_ERROR);
-        return;
-      }
-
-      io.to(binding.room.code).emit('game:release:drawn', result.drawn);
-      if (result.guardEvent !== null) {
-        io.to(binding.room.code).emit('game:guardEvent:triggered', result.guardEvent);
-      }
-      if (result.roundSummary !== null) {
-        io.to(binding.room.code).emit('game:round:resolved', result.roundSummary);
-      }
-      broadcastGameStateRaw(io, store, gameManager, binding.room);
-      broadcastHandsView(io, store, gameManager, binding.room);
-      emitGameEndedIfNeeded(io, gameManager, binding.room);
-    });
-
     socket.on('game:nextGame:ready', async () => {
       const binding = store.getBySocket(socket.id);
       if (binding === null) {
@@ -206,14 +178,14 @@ export function registerSocketHandlers(
       broadcastHandsView(io, store, gameManager, binding.room);
     });
 
-    socket.on('game:start', async (payload) => {
+    socket.on('game:start', async () => {
       const binding = store.getBySocket(socket.id);
       if (binding === null) {
         socket.emit('game:error', NOT_IN_ROOM_ERROR);
         return;
       }
 
-      const result = gameManager.startGame(binding.room, binding.player.id, payload?.options);
+      const result = gameManager.startGame(binding.room, binding.player.id);
       if (!result.ok) {
         socket.emit('game:error', { code: result.code, message: result.message });
         return;

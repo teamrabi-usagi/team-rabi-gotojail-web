@@ -1,30 +1,20 @@
 /**
  * GameState全体の型とゲーム定数。
- * 典拠: docs/RULE_SPEC.md。
+ * 典拠: docs/RULE_SPEC.md(ver6)。
  */
 
-import type { Card, NeighborDirection, RuleOptions } from '../types.js';
-import type { PlayerTokens } from '../rules/tokens.js';
+import type { Card, NeighborDirection } from '../types.js';
 import type { PlayerRoundProgress } from '../rules/flip.js';
 import type { GuardEventDeckState } from '../rules/guardEventDeck.js';
-import type { PlayerCuffState, ReleaseDeckState } from '../rules/cuffs.js';
 
-export const TOTAL_ROUNDS = 4;
-export const STARTING_ZONE1 = 25;
+export { TOTAL_ROUNDS, FINAL_ROUND_MULTIPLIER } from '../rules/roundResolution.js';
+
+/** 全員この枚数の刑期トークンから始める。 */
+export const STARTING_SENTENCE = 4;
 export const ROUND_TIMER_SECONDS = 300;
 
-/**
- * チャンスカードを使わないルールで、前のラウンドの精算からそのまま次のラウンドに入るときの待ち時間。
- * クライアントのジャッジ演出(roundJudge.tsのOVERLAY_LIFETIME_MS=4.6秒)が終わるまでめくれず、タイマーも進まない。
- * チャンスカードを使うルールでは挿入フェーズが間に入り、全員の挿入後にタイマーが始まるので不要。
- */
-export const JUDGE_PAUSE_MS = 5000;
-
-/** 手錠解除カードを本人がめくらないまま(切断など)この時間が過ぎたら、サーバーが代わりにめくる。 */
-export const RELEASE_FLIP_TIMEOUT_MS = 30_000;
-
-/** ラウンド終了時の最後の手錠解除カードがめくられてから、次のラウンドでめくれるようになるまでの待ち時間(めくった結果の演出用)。 */
-export const RELEASE_REVEAL_PAUSE_MS = 3000;
+/** 保存済みsnapshotのルール版。これと違うゲーム(ver6より前のルール)は復元しない。 */
+export const RULES_VERSION = 6;
 
 export type RoundPhase = 'round_setup' | 'round_active' | 'round_end' | 'game_end';
 
@@ -32,27 +22,35 @@ export interface PlayerGameState {
   readonly playerId: string;
   /** 座席(0..n-1)。ゲーム全体で固定。 */
   readonly seat: number;
-  /** classicのみ意味を持つ。cuffsでは初期値のまま使わない。 */
-  tokens: PlayerTokens;
-  /** cuffsのみ。classicではnull。 */
-  cuffs: PlayerCuffState | null;
-  /** このプレイヤー自身に配られ、安全側ソート済みの7枚(ラッキー挿入前)。 */
+  /** 手元の刑期トークンの枚数。少ないほど良い。 */
+  sentence: number;
+  /** ラウンドごとに受け取った枚数(チャンスで返した分は含まない)。最終ラウンドの値はタイブレークに使う。 */
+  receivedByRound: number[];
+  /** このプレイヤー自身に配られ、安全側ソート済みの7枚(チャンス挿入前)。 */
   mainSeven: readonly Card[];
-  /** このプレイヤーの手札に挿入するラッキーカードの位置。持ち主(別のプレイヤー)が決める。 */
+  /** このプレイヤーの手札に挿入するチャンスカードの位置。持ち主(別のプレイヤー)が決める。 */
   luckyPlacementPosition: number | null;
-  /** ラッキー挿入後の8枚。挿入が済むまでnull(round_setup中)。 */
+  /** チャンス挿入後の8枚。挿入が済むまでnull(round_setup中)。 */
   hand: readonly Card[] | null;
   /** めくり進行。handが確定するまでnull。 */
   progress: PlayerRoundProgress | null;
+  /** このラウンド中にチャンス効果で返した刑期トークンの枚数。 */
+  chanceReturnedThisRound: number;
 }
 
 export interface RoundResolvedPlayerSummary {
   readonly playerId: string;
-  readonly zone1: number;
-  readonly zone2: number;
-  readonly safeFlipConversion: number;
-  readonly roundWinnerBonusApplied: boolean;
-  readonly antePayout: number;
+  /** 生存者の順位(同数は同順位)。爆発した人はnull。 */
+  readonly rank: number | null;
+  readonly remainingSafe: number;
+  /** このラウンドで受け取った刑期トークン。 */
+  readonly received: number;
+  /** このラウンド中にチャンス効果で返した刑期トークン。 */
+  readonly chanceReturned: number;
+  /** ボムの中に入れられたチャンスを抱えたまま生き残ったので、精算時に返した刑期トークン(0か1)。 */
+  readonly bombChanceReturned: number;
+  /** 精算後の刑期トークン。 */
+  readonly sentence: number;
   /** このラウンドで実際に配られていた8枚(めくっていなかった分も含む)。終了時の一斉公開演出専用。 */
   readonly finalHand: readonly Card[];
   /** このラウンド中に実際にめくっていた枚数。これより後ろは終了時に初公開される。 */
@@ -60,23 +58,12 @@ export interface RoundResolvedPlayerSummary {
   readonly busted: boolean;
 }
 
-export interface CuffRoundResult {
-  /** 「残り最少」に該当した生存者(同数なら全員)。 */
-  readonly leastRemainingIds: readonly string[];
-  /** チャンスカード経由で最後の手錠が外れ、ラウンド途中でゲームが終わった場合のみtrue(残り最少の判定は行わない)。 */
-  readonly endedByChance: boolean;
-}
-
 export interface RoundResolvedSummary {
   readonly roundNo: number;
+  /** このラウンドの倍率(最終ラウンドだけ3)。 */
+  readonly multiplier: number;
   readonly players: readonly RoundResolvedPlayerSummary[];
-  /** classic: ラウンド勝者。cuffs: ①∪②の該当者(手錠解除カードをめくる人)。 */
-  readonly roundWinnerIds: readonly string[];
-  /** cuffsのみ。classicではnull。 */
-  readonly cuffResult: CuffRoundResult | null;
-  readonly potBeforeSettlement: number;
   readonly bustOrder: readonly string[];
-  readonly potCarryOver: number;
   readonly timerCarrySeconds: number;
   readonly timedOut: boolean;
 }
@@ -96,48 +83,26 @@ export interface PendingGuardEvent {
   readonly pausedRemainingMs: number;
 }
 
-/** 手錠解除カードを、本人がクリックしてめくるのを待っている状態。 */
-export interface PendingReleaseDraw {
-  /** roundEnd: ラウンド終了時の①②該当者のドロー。chance: チャンスの次の札がセーフだった時のドロー。 */
-  readonly source: 'roundEnd' | 'chance';
-  /** まだめくっていない人(座席順)。 */
-  readonly remainingPlayerIds: readonly string[];
-  /** これを過ぎたら、残りの人の分をサーバーが代わりにめくる(epoch ms)。 */
-  readonly deadline: number;
-  /** chanceのみ: 一時停止した瞬間に残っていたラウンドの残り時間。めくった後にこの分だけタイマーを再開する。 */
-  readonly pausedRemainingMs: number;
-  /** chanceのみ: チャンスの次にめくった札が看守付きだった。手錠解除カードをめくった後に看守イベントを起こす。 */
-  readonly guardAfter: boolean;
-}
-
 export interface GameState {
+  /** ルールの版。snapshotから復元するとき、古いルールのゲームを弾くのに使う。 */
+  readonly rulesVersion: number;
   /** 座席順のplayerId配列(index=seat)。ゲーム全体で固定。 */
   readonly playerOrder: readonly string[];
-  /** ゲーム開始時に決まり、以後変わらない。古いsnapshotには無いため、復元時にCLASSIC_RULESで補う。 */
-  readonly ruleOptions: RuleOptions;
   players: Record<string, PlayerGameState>;
-  /** cuffsのみ。classicではnull。 */
-  releaseDeck: ReleaseDeckState | null;
   /** 1始まり。createGameState直後は1。 */
   roundNo: number;
   phase: RoundPhase;
-  /** 中央の座(アンティ)。ラウンドをまたいで持ち越される。 */
-  pot: number;
   /** 今ラウンドで実際にbustした順(playerId)。ラウンドごとにリセットする。 */
   bustOrder: string[];
   /** 今ラウンド開始時に使うカウントダウンの長さ(秒)。砂時計の持ち越しルールで変動する。 */
   roundTimerSeconds: number;
   /** round_activeが始まった時点のepoch ms。round_active以外、または看守イベント中はnull。 */
   roundEndsAt: number | null;
-  /** round_activeでも、この時刻(epoch ms)まではめくれない(ジャッジ演出の待ち時間)。待ちが無ければnull。 */
-  roundStartsAt: number | null;
   guardEventDeck: GuardEventDeckState;
   /** 看守マーク付きカードをめくった直後、対象者の回答待ちの間だけセットされる。 */
   pendingGuardEvent: PendingGuardEvent | null;
-  /** 手錠ルールのみ。手錠解除カードをめくる人を待っている間だけセットされる。chance中はめくり/やめるもタイマーも止まる。 */
-  pendingReleaseDraw: PendingReleaseDraw | null;
   /** game_endになるまでnull。同率優勝あり。 */
   winnerIds: readonly string[] | null;
-  /** game_end中に「次のゲームへ」を押したplayerId。接続中の全員が揃うと同じメンバー・同じルールで次のゲームを始める。 */
+  /** game_end中に「次のゲームへ」を押したplayerId。接続中の全員が揃うと同じメンバーで次のゲームを始める。 */
   nextGameReadyIds: string[];
 }

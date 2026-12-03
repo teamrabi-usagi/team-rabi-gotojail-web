@@ -1,5 +1,5 @@
 /**
- * ゲーム画面の描画(round/pot/刑期トークン(手錠ルールでは手錠)のヘッダー + round_setup/round_activeの内容)。
+ * ゲーム画面の描画(ラウンド・倍率・刑期トークンのヘッダー + round_setup/round_activeの内容)。
  */
 
 import type { PublicGameState } from '../../shared/game/publicState.js';
@@ -9,12 +9,8 @@ import { renderHandsView } from './handsView.js';
 import { renderLuckyPlacement, renderWaitingForOthersLuckyPlacement, type LuckyPlacementCallbacks } from './luckyPlacement.js';
 import { renderChat, type ChatCallbacks, type ChatTarget } from './chat.js';
 import { renderGameEnd, updateGameEndInPlace, type GameEndCallbacks } from './gameEnd.js';
-import { usesChanceCards } from '../../shared/types.js';
-import { cuffLocationsFor } from '../../shared/rules/cuffs.js';
-import { cuffPartSvg } from './cuffArt.js';
-import { renderReleasePanel, type ReleasePanelCallbacks } from './releaseCard.js';
 
-export interface GameViewCallbacks extends LuckyPlacementCallbacks, ChatCallbacks, GameEndCallbacks, ReleasePanelCallbacks {
+export interface GameViewCallbacks extends LuckyPlacementCallbacks, ChatCallbacks, GameEndCallbacks {
   readonly onFlip: () => void;
   readonly onStop: () => void;
   readonly onGuardEventRespond: (count: number) => void;
@@ -69,13 +65,11 @@ export function renderGameView(
 
   const phaseStepper = document.createElement('div');
   phaseStepper.className = 'phase-stepper';
-  // チャンスカードを使わないルールには挿入フェーズが無い。
-  const phases = usesChanceCards(gameState.ruleOptions) ? PHASE_ORDER : PHASE_ORDER.filter((p) => p !== 'round_setup');
-  phases.forEach((phase, i) => {
+  PHASE_ORDER.forEach((phase) => {
     const isActive = phase === gameState.phase;
     const step = document.createElement('div');
     step.className = `phase-step${isActive ? ` phase-step--active phase-badge--${phase}${phaseChanged ? ' phase-badge--flash' : ''}` : ''}`;
-    step.textContent = phases === PHASE_ORDER ? PHASE_LABELS[phase] : `${'①②③④'[i]}${PHASE_LABELS[phase].slice(1)}`;
+    step.textContent = PHASE_LABELS[phase];
     phaseStepper.appendChild(step);
   });
   container.appendChild(phaseStepper);
@@ -89,24 +83,18 @@ export function renderGameView(
   header.className = 'panel game-header';
 
   const roundLabel = document.createElement('div');
-  roundLabel.textContent =
-    gameState.totalRounds === null ? `ラウンド ${gameState.roundNo}` : `ラウンド ${gameState.roundNo} / ${gameState.totalRounds}`;
+  roundLabel.textContent = `ラウンド ${gameState.roundNo} / ${gameState.totalRounds}`;
   header.appendChild(roundLabel);
 
-  const isCuffs = gameState.ruleOptions.ruleset === 'cuffs';
-  const potLabel = document.createElement('div');
-  potLabel.textContent =
-    isCuffs && gameState.releaseDeck !== null
-      ? `手錠解除カード: 山札${gameState.releaseDeck.drawPile}枚 / 捨て札${gameState.releaseDeck.discardPile}枚`
-      : `座: ${gameState.pot}個`;
-  header.appendChild(potLabel);
+  const multiplierLabel = document.createElement('div');
+  multiplierLabel.className = gameState.roundMultiplier > 1 ? 'multiplier-label multiplier-label--final' : 'multiplier-label';
+  multiplierLabel.textContent =
+    gameState.roundMultiplier > 1
+      ? `🔥 最終ラウンド:受け取る刑期が${gameState.roundMultiplier}倍!`
+      : `r位は(r−1)枚、爆発したら${gameState.players.length - 1}枚の刑期を受け取る`;
+  header.appendChild(multiplierLabel);
 
-  const waitingForStart = gameState.roundStartsAt !== null && Date.now() < gameState.roundStartsAt;
-  if (waitingForStart) {
-    const waitLabel = document.createElement('div');
-    waitLabel.textContent = '⏳ ジャッジ中…まもなく次のラウンドが始まります';
-    header.appendChild(waitLabel);
-  } else if (gameState.roundEndsAt !== null) {
+  if (gameState.roundEndsAt !== null) {
     const remainingSec = Math.max(0, Math.ceil((gameState.roundEndsAt - Date.now()) / 1000));
     const timerLabel = document.createElement('div');
     timerLabel.textContent = `残り時間: ${remainingSec}秒`;
@@ -125,31 +113,8 @@ export function renderGameView(
     const span = document.createElement('span');
     span.className = isSelf ? 'you' : '';
     const label = isSelf ? 'あなた' : nameFor(names, p.playerId);
-    if (p.cuffs !== null) {
-      const all = cuffLocationsFor(gameState.ruleOptions.fiveCuffs);
-      span.textContent = `${label}(囚人${p.seat + 1}番): 手錠 残り${p.cuffs.locked.length}/${all.length}`;
-      li.appendChild(span);
-      const cuffsEl = document.createElement('span');
-      cuffsEl.className = 'cuff-list';
-      // 囚人カード: 部位ごとに、手錠が掛かったまま/外れた絵を並べる。
-      for (const location of all) {
-        const part = document.createElement('span');
-        const locked = p.cuffs.locked.includes(location);
-        part.className = `cuff-part${locked ? ' cuff-part--locked' : ' cuff-part--open'}`;
-        part.innerHTML = cuffPartSvg(location, locked);
-        cuffsEl.appendChild(part);
-      }
-      if (p.cuffs.held.length > 0) {
-        const held = document.createElement('span');
-        held.className = 'cuff-chip cuff-chip--held';
-        held.textContent = `ダブり札${p.cuffs.held.length}枚`;
-        cuffsEl.appendChild(held);
-      }
-      li.appendChild(cuffsEl);
-    } else {
-      span.textContent = `${label}(囚人${p.seat + 1}番): 残り刑期①${p.zone1} / 自由②${p.zone2}`;
-      li.appendChild(span);
-    }
+    span.textContent = `${label}(囚人${p.seat + 1}番): 刑期 ${p.sentence}枚`;
+    li.appendChild(span);
     tokensList.appendChild(li);
   }
   header.appendChild(tokensList);
@@ -174,12 +139,6 @@ export function renderGameView(
       renderWaitingForOthersLuckyPlacement(placementContainer, gameState.pendingLuckyPlacementOwners);
     }
     container.appendChild(placementContainer);
-  }
-
-  if (gameState.pendingReleaseDraw !== null) {
-    const releaseContainer = document.createElement('div');
-    renderReleasePanel(releaseContainer, gameState, selfPlayerId, names, callbacks);
-    container.appendChild(releaseContainer);
   }
 
   if (gameState.phase === 'round_active' && gameState.pendingGuardEvent !== null) {
@@ -227,17 +186,15 @@ export function renderGameView(
     container.appendChild(panel);
   }
 
-  if (gameState.phase === 'round_active' && gameState.pendingGuardEvent === null && gameState.pendingReleaseDraw === null) {
+  if (gameState.phase === 'round_active' && gameState.pendingGuardEvent === null) {
     const ownHand = handsView.hands.find((h) => h.playerId === selfPlayerId);
-    const canAct = !waitingForStart && ownHand !== undefined && !ownHand.busted && !ownHand.stopped && ownHand.flippedCount < ownHand.cardCount;
+    const canAct = ownHand !== undefined && !ownHand.busted && !ownHand.stopped && ownHand.flippedCount < ownHand.cardCount;
 
     const controls = document.createElement('div');
     controls.className = 'panel flip-controls';
 
     const statusLine = document.createElement('div');
-    if (waitingForStart) {
-      statusLine.textContent = 'ジャッジが終わったらめくれるようになります…';
-    } else if (ownHand?.busted === true) {
+    if (ownHand?.busted === true) {
       statusLine.textContent = '爆弾を引いて脱落しました。他のプレイヤーの結果を待っています…';
     } else if (ownHand?.stopped === true) {
       statusLine.textContent = 'やめました。他のプレイヤーの結果を待っています…';
@@ -269,7 +226,7 @@ export function renderGameView(
   }
 
   const handsContainer = document.createElement('div');
-  renderHandsView(handsContainer, handsView, selfPlayerId, names, gameState.ruleOptions.ruleset);
+  renderHandsView(handsContainer, handsView, selfPlayerId, names);
   container.appendChild(handsContainer);
 
   if (log.roundSummaries.length > 0) {
@@ -277,11 +234,12 @@ export function renderGameView(
     eventLog.className = 'panel event-log';
     for (const r of log.roundSummaries.slice(-1)) {
       const line = document.createElement('div');
-      const winnerNames = r.roundWinnerIds.map((id) => (id === selfPlayerId ? 'あなた' : nameFor(names, id))).join(', ');
-      line.textContent =
-        r.cuffResult !== null
-          ? `ラウンド${r.roundNo}終了。手錠解除カードを引いた人: ${winnerNames || 'なし'}`
-          : `ラウンド${r.roundNo}終了。ラウンド勝者: ${winnerNames || 'なし'} / 座の持ち越し: ${r.potCarryOver}個`;
+      const parts = r.players.map((p) => {
+        const who = p.playerId === selfPlayerId ? 'あなた' : nameFor(names, p.playerId);
+        const place = p.rank === null ? '爆発' : `${p.rank}位`;
+        return `${who} ${place} +${p.received}枚${p.bombChanceReturned > 0 ? `(生還で-${p.bombChanceReturned})` : ''}`;
+      });
+      line.textContent = `ラウンド${r.roundNo}の結果${r.multiplier > 1 ? `(×${r.multiplier})` : ''}: ${parts.join(' / ')}`;
       eventLog.appendChild(line);
     }
     container.appendChild(eventLog);

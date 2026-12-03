@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { MAX_PLAYERS, MIN_PLAYERS, RoomStore } from '../src/server/rooms/roomStore.js';
 
 describe('RoomStore.createRoom / joinRoom', () => {
-  it('creates a room with the creator as host, and MIN_PLAYERS/MAX_PLAYERS are 2 and 5', () => {
+  it('creates a room with the creator as host, and MIN_PLAYERS/MAX_PLAYERS are 2 and 6', () => {
     expect(MIN_PLAYERS).toBe(2);
-    expect(MAX_PLAYERS).toBe(5);
+    expect(MAX_PLAYERS).toBe(6);
 
     const store = new RoomStore();
     const created = store.createRoom('Alice');
@@ -38,18 +38,18 @@ describe('RoomStore.createRoom / joinRoom', () => {
     expect(store.joinRoom('ZZZZ', 'Bob').ok).toBe(false);
   });
 
-  it('rejects joining once the room is full (MAX_PLAYERS=5)', () => {
+  it('rejects joining once the room is full (MAX_PLAYERS=6)', () => {
     const store = new RoomStore();
     const created = store.createRoom('p1');
     if (!created.ok) throw new Error('unreachable');
     const code = created.value.room.code;
 
-    for (let i = 2; i <= 5; i++) {
+    for (let i = 2; i <= 6; i++) {
       const result = store.joinRoom(code, `p${i}`);
       expect(result.ok).toBe(true);
     }
 
-    const overflow = store.joinRoom(code, 'p6');
+    const overflow = store.joinRoom(code, 'p7');
     expect(overflow.ok).toBe(false);
     if (!overflow.ok) {
       expect(overflow.code).toBe('ROOM_FULL');

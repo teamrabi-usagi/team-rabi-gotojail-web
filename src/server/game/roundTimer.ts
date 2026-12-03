@@ -5,7 +5,7 @@
 
 import type { Server } from 'socket.io';
 import type { ClientToServerEvents, ServerToClientEvents } from '../../shared/types.js';
-import { autoFlipExpiredReleaseCards, finishRoundIfReady } from '../../shared/game/engine.js';
+import { finishRoundIfReady } from '../../shared/game/engine.js';
 import type { GameState, RoundPhase } from '../../shared/game/state.js';
 import type { GameManager } from './gameManager.js';
 import type { Room, RoomStore } from '../rooms/roomStore.js';
@@ -31,28 +31,6 @@ export function startRoundTimerWatcher(
       const room = store.getRoom(code);
       const state = gameManager.getGame(code);
       if (room === undefined || state === undefined) {
-        continue;
-      }
-
-      // 手錠解除カードを締め切りまでにめくらなかった人(切断など)の分は、サーバーが代わりにめくる。
-      const autoFlips = autoFlipExpiredReleaseCards(state, gameManager.getRng(), Date.now());
-      if (autoFlips.length > 0) {
-        repository.save(room.code, buildRoomSnapshot(room, state, Date.now())).catch((err: unknown) => {
-          console.error(`[persistence] failed to save room ${room.code}:`, err);
-        });
-        for (const flip of autoFlips) {
-          if (!flip.ok) {
-            continue;
-          }
-          io.to(room.code).emit('game:release:drawn', flip.drawn);
-          if (flip.guardEvent !== null) {
-            io.to(room.code).emit('game:guardEvent:triggered', flip.guardEvent);
-          }
-          if (flip.roundSummary !== null) {
-            io.to(room.code).emit('game:round:resolved', flip.roundSummary);
-          }
-        }
-        emitAll(io, room, state);
         continue;
       }
 

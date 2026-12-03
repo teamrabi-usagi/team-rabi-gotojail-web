@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createGameState, pendingLuckyPlacementOwners, setupRound, submitLuckyPlacement } from '../src/shared/game/engine.js';
-import { anteTotalFor } from '../src/shared/rules/ante.js';
 import { forcedPosition, luckyRecipientSeat } from '../src/shared/rules/luckyPlacement.js';
-import { STARTING_ZONE1 } from '../src/shared/game/state.js';
+import { STARTING_SENTENCE } from '../src/shared/game/state.js';
 import { seededRng } from './rng.js';
 
 function makePlayerIds(n: number): string[] {
@@ -10,18 +9,17 @@ function makePlayerIds(n: number): string[] {
 }
 
 describe('createGameState', () => {
-  it('starts at roundNo=1, phase=round_setup, with the ante already added to the pot (not deducted from any player)', () => {
+  it('starts at roundNo=1, phase=round_setup, everyone holding 4 sentence tokens', () => {
     const ids = makePlayerIds(3);
     const state = createGameState(ids, seededRng(1));
 
     expect(state.roundNo).toBe(1);
     expect(state.phase).toBe('round_setup');
-    expect(state.pot).toBe(anteTotalFor(3));
 
     for (const id of ids) {
       const player = state.players[id];
-      expect(player?.tokens.zone1).toBe(STARTING_ZONE1); // ante no longer comes out of zone1
-      expect(player?.tokens.zone2).toBe(0);
+      expect(player?.sentence).toBe(STARTING_SENTENCE);
+      expect(player?.receivedByRound).toEqual([]);
       expect(player?.mainSeven).toHaveLength(7);
       expect(player?.hand).toBeNull();
     }
@@ -38,7 +36,8 @@ describe('createGameState', () => {
 
   it('throws for an invalid player count', () => {
     expect(() => createGameState(makePlayerIds(1), seededRng(3))).toThrow();
-    expect(() => createGameState(makePlayerIds(6), seededRng(3))).toThrow();
+    expect(() => createGameState(makePlayerIds(7), seededRng(3))).toThrow();
+    expect(() => createGameState(makePlayerIds(6), seededRng(3))).not.toThrow();
   });
 });
 
@@ -124,18 +123,16 @@ describe('submitLuckyPlacement', () => {
 });
 
 describe('setupRound', () => {
-  it('increments roundNo and re-deals fresh hands, carrying the pot forward', () => {
+  it('increments roundNo and re-deals fresh hands', () => {
     const ids = makePlayerIds(2);
     const state = createGameState(ids, seededRng(11));
     submitLuckyPlacement(state, ids[0] as string, 0, 0);
     submitLuckyPlacement(state, ids[1] as string, 0, 0);
 
-    const potAfterRound1Setup = state.pot;
     setupRound(state, seededRng(12));
 
     expect(state.roundNo).toBe(2);
     expect(state.phase).toBe('round_setup');
-    expect(state.pot).toBe(potAfterRound1Setup + anteTotalFor(2)); // carried over + new ante
     for (const id of ids) {
       expect(state.players[id]?.hand).toBeNull();
       expect(state.players[id]?.mainSeven).toHaveLength(7);

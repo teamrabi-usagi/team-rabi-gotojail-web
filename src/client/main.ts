@@ -11,7 +11,6 @@ import { renderLobbyForm, renderReconnecting, renderWaitingRoom } from './ui/lob
 import { renderGameView } from './ui/gameView.js';
 import { showBluffToast } from './ui/bluffToast.js';
 import { showRoundJudge } from './ui/roundJudge.js';
-import { showReleaseReveal } from './ui/releaseCard.js';
 
 const appRoot = document.getElementById('app');
 if (appRoot === null) {
@@ -60,8 +59,8 @@ function showWaitingRoom(): void {
       currentRoom = null;
       showLobbyForm(null);
     },
-    onStart: (options) => {
-      socket.emit('game:start', { options });
+    onStart: () => {
+      socket.emit('game:start');
     },
   });
 }
@@ -84,7 +83,6 @@ function showGameView(): void {
       onGuardEventRespond: (count) => socket.emit('game:guardEvent:respond', { count }),
       onSend: (text) => socket.emit('chat:send', { text }),
       onNextGameReady: () => socket.emit('game:nextGame:ready'),
-      onReleaseFlip: () => socket.emit('game:release:flip'),
     },
   );
 }
@@ -163,12 +161,6 @@ socket.on('chat:message', (message) => {
   showBluffToast(message.playerId, message.text);
 });
 
-socket.on('game:release:drawn', (payload) => {
-  if (self !== null && currentGameState !== null) {
-    showReleaseReveal(payload, currentGameState.players, self.playerId, namesMap());
-  }
-});
-
 socket.on('game:guardEvent:resolved', (payload) => {
   showBluffToast(payload.targetPlayerId, payload.message);
 });
@@ -195,7 +187,7 @@ socket.on('session:replaced', (payload) => {
 
 // round_active中、残り時間の表示を1秒ごとに更新するためだけの再描画(通信は発生しない)。
 setInterval(() => {
-  if (self !== null && (currentGameState?.phase === 'round_active' || currentGameState?.pendingReleaseDraw != null)) {
+  if (self !== null && currentGameState?.phase === 'round_active') {
     render();
   }
 }, 1000);

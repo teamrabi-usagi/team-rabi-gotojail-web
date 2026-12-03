@@ -7,15 +7,15 @@ import {
   stopFlipping,
 } from '../src/shared/rules/flip.js';
 import type { Card } from '../src/shared/types.js';
-import { cards } from './cardHelpers.js';
+import { card, cards, chance } from './cardHelpers.js';
 
 describe('flipNext', () => {
-  it('a plain safe card contributes 1 and does not arm the lucky bonus', () => {
+  it('a plain safe card is safe and does not arm the chance effect', () => {
     const progress = createPlayerRoundProgress(cards('plain', 'bomb'));
     const result = flipNext(progress);
     expect(result.outcome).toBe('safe');
     expect(result.flippedCard.kind).toBe('plain');
-    expect(result.progress.weightedSafeCount).toBe(1);
+    expect(result.chanceRewarded).toBe(false);
     expect(result.progress.luckyBonusPending).toBe(false);
     expect(result.progress.flippedCount).toBe(1);
   });
@@ -30,32 +30,38 @@ describe('flipNext', () => {
     expect(canFlip(result.progress)).toBe(false);
   });
 
-  it('a lucky card contributes 1 itself and arms a x2 bonus for the next safe flip', () => {
-    const hand: readonly Card[] = cards('lucky', 'plain', 'plain', 'bomb');
-    let progress = createPlayerRoundProgress(hand);
+  it('a chance-role card arms the effect, and the next safe flip is rewarded once', () => {
+    const hand: readonly Card[] = [chance('chance'), card('plain', 2), card('plain', 1), card('bomb')];
+    const afterChance = flipNext(createPlayerRoundProgress(hand));
+    expect(afterChance.outcome).toBe('safe');
+    expect(afterChance.chanceRewarded).toBe(false);
+    expect(afterChance.progress.luckyBonusPending).toBe(true);
 
-    const afterLucky = flipNext(progress);
-    expect(afterLucky.flippedCard.kind).toBe('lucky');
-    expect(afterLucky.progress.weightedSafeCount).toBe(1);
-    expect(afterLucky.progress.luckyBonusPending).toBe(true);
-    progress = afterLucky.progress;
+    const afterPlain = flipNext(afterChance.progress);
+    expect(afterPlain.chanceRewarded).toBe(true);
+    expect(afterPlain.progress.luckyBonusPending).toBe(false);
 
-    const afterPlain = flipNext(progress);
-    expect(afterPlain.flippedCard.kind).toBe('plain');
-    expect(afterPlain.progress.weightedSafeCount).toBe(1 + 2); // bonus applied
-    expect(afterPlain.progress.luckyBonusPending).toBe(false); // bonus consumed, not re-armed by plain
-    progress = afterPlain.progress;
-
-    const afterSecondPlain = flipNext(progress);
-    expect(afterSecondPlain.progress.weightedSafeCount).toBe(1 + 2 + 1); // back to normal 1
+    expect(flipNext(afterPlain.progress).chanceRewarded).toBe(false);
   });
 
-  it('the lucky bonus is lost (not refunded) if the very next flip is a bomb', () => {
-    const hand: readonly Card[] = cards('lucky', 'bomb');
-    const afterLucky = flipNext(createPlayerRoundProgress(hand));
-    const afterBomb = flipNext(afterLucky.progress);
+  it('the chance effect is lost if the very next flip is a bomb', () => {
+    const afterChance = flipNext(createPlayerRoundProgress([chance('chance'), card('bomb')]));
+    const afterBomb = flipNext(afterChance.progress);
     expect(afterBomb.outcome).toBe('bomb');
-    expect(afterBomb.progress.weightedSafeCount).toBe(1); // only the lucky card's own 1, no bonus ever applied
+    expect(afterBomb.chanceRewarded).toBe(false);
+  });
+
+  it('a safe-role chance card (just before the bombs) is a plain safe card with no effect', () => {
+    const afterChance = flipNext(createPlayerRoundProgress([chance('safe'), card('bomb')]));
+    expect(afterChance.outcome).toBe('safe');
+    expect(afterChance.progress.luckyBonusPending).toBe(false);
+  });
+
+  it('a bomb-role chance card (among the bombs) explodes', () => {
+    const result = flipNext(createPlayerRoundProgress([chance('bomb'), card('bomb')]));
+    expect(result.outcome).toBe('bomb');
+    expect(result.progress.busted).toBe(true);
+    expect(result.progress.bustedAtFlipIndex).toBe(0);
   });
 
   it('throws when flipping after bust', () => {
@@ -84,12 +90,18 @@ describe('stopFlipping', () => {
     const stopped = stopFlipping(afterOne);
     expect(stopped.stopped).toBe(true);
     expect(stopped.busted).toBe(false);
-    expect(stopped.weightedSafeCount).toBe(1);
+    expect(stopped.flippedCount).toBe(1);
     expect(canFlip(stopped)).toBe(false);
   });
 });
 
 describe('remainingSafeCount', () => {
+  it('counts unflipped chance cards as safe unless they are bomb-role', () => {
+    expect(remainingSafeCount(createPlayerRoundProgress([card('plain', 1), chance('safe'), card('bomb')]))).toBe(2);
+    expect(remainingSafeCount(createPlayerRoundProgress([chance('chance'), card('plain', 1), card('bomb')]))).toBe(2);
+    expect(remainingSafeCount(createPlayerRoundProgress([card('plain', 1), card('bomb'), chance('bomb')]))).toBe(1);
+  });
+
   it('counts only unflipped safe-type cards', () => {
     const hand: readonly Card[] = cards('plain', 'plain', 'lucky', 'bomb', 'bomb');
     let progress = createPlayerRoundProgress(hand);

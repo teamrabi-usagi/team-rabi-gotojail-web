@@ -11,7 +11,7 @@ import type { Card, PlayerCount, Rng } from '../types.js';
 /** 人数に関わらず固定で非公開(除去)にする枚数。 */
 export const HIDDEN_COUNT = 6;
 
-/** メインプールから1人に配る枚数(ラッキーカードは別枠で+1枚、合計8枚になる)。 */
+/** メインプールから1人に配る枚数(チャンスカードは別枠で+1枚、合計8枚になる)。 */
 export const MAIN_HAND_SIZE = 7;
 
 /** 安全カードに付く番号の範囲(1〜5)。 */
@@ -20,23 +20,26 @@ export const SAFE_NUMBER_MAX = 5;
 
 interface PoolComposition {
   readonly total: number;
-  readonly plainSafe: number;
-  /** 看守マーク付きの安全カード枚数。2人プレイでは0(看守は3人以上でのみ使用)、それ以外は常に5(番号1〜5が1枚ずつ)。 */
+  /** 看守マークの無い安全札の、番号1〜5ごとの枚数(index0=番号1)。 */
+  readonly plainByNumber: readonly [number, number, number, number, number];
+  /** 看守マーク付きの安全札枚数。2人(おまけルール)では0、3人以上は常に5(番号1〜5が1枚ずつ)。 */
   readonly guardSafe: number;
   readonly bomb: number;
 }
 
-/**
- * 人数別のメインプール構成。total = plainSafe + guardSafe + bomb = 7*n + HIDDEN_COUNT。
- * 安全:爆弾 ≈ 1:1(totalが奇数の人数は爆弾側に1枚寄せる)。guardSafeは常に0(2人)か5(3人以上)固定で、
- * この比率調整とは独立(看守イベント用の別枠)。
- */
+/** 人数別のメインプール構成(ver6、docs/RULE_SPEC.md §4)。total = plain + guard + bomb = 7*n + HIDDEN_COUNT。 */
 export const MAIN_POOL_BY_PLAYER_COUNT: Readonly<Record<PlayerCount, PoolComposition>> = {
-  2: { total: 20, plainSafe: 10, guardSafe: 0, bomb: 10 },
-  3: { total: 27, plainSafe: 8, guardSafe: 5, bomb: 14 },
-  4: { total: 34, plainSafe: 12, guardSafe: 5, bomb: 17 },
-  5: { total: 41, plainSafe: 15, guardSafe: 5, bomb: 21 },
+  2: { total: 20, plainByNumber: [2, 2, 2, 2, 2], guardSafe: 0, bomb: 10 },
+  3: { total: 27, plainByNumber: [2, 2, 2, 1, 1], guardSafe: 5, bomb: 14 },
+  4: { total: 34, plainByNumber: [3, 3, 2, 2, 2], guardSafe: 5, bomb: 17 },
+  5: { total: 41, plainByNumber: [3, 3, 3, 3, 3], guardSafe: 5, bomb: 21 },
+  6: { total: 48, plainByNumber: [4, 4, 4, 4, 3], guardSafe: 5, bomb: 24 },
 };
+
+/** 看守マークの無い安全札の合計枚数。 */
+export function plainSafeCountFor(n: PlayerCount): number {
+  return MAIN_POOL_BY_PLAYER_COUNT[n].plainByNumber.reduce((a, b) => a + b, 0);
+}
 
 export function mainPoolSizeFor(n: PlayerCount): number {
   return MAIN_POOL_BY_PLAYER_COUNT[n].total;
@@ -57,23 +60,12 @@ export function shuffle<T>(items: readonly T[], rng: Rng): T[] {
   return a;
 }
 
-/** count枚に1〜5の番号を、できるだけ均等に割り振る(余りは若い番号から1枚ずつ多く持たせる)。 */
-export function distributeSafeNumbers(count: number): number[] {
-  const range = SAFE_NUMBER_MAX - SAFE_NUMBER_MIN + 1;
-  const base = Math.floor(count / range);
-  const remainder = count % range;
-  const numbers: number[] = [];
-  for (let n = SAFE_NUMBER_MIN; n <= SAFE_NUMBER_MAX; n++) {
-    const qty = base + (n - SAFE_NUMBER_MIN < remainder ? 1 : 0);
-    for (let i = 0; i < qty; i++) numbers.push(n);
-  }
-  return numbers;
-}
-
 function buildRawPool(n: PlayerCount): Card[] {
   const comp = MAIN_POOL_BY_PLAYER_COUNT[n];
   const pool: Card[] = [];
-  for (const num of distributeSafeNumbers(comp.plainSafe)) pool.push({ kind: 'plain', number: num });
+  comp.plainByNumber.forEach((qty, i) => {
+    for (let k = 0; k < qty; k++) pool.push({ kind: 'plain', number: SAFE_NUMBER_MIN + i });
+  });
   // guardSafeは0か5のどちらかなので、5の場合は番号1〜5が1枚ずつになる。
   if (comp.guardSafe > 0) {
     for (let num = SAFE_NUMBER_MIN; num <= SAFE_NUMBER_MAX; num++) pool.push({ kind: 'guard', number: num });
@@ -83,7 +75,7 @@ function buildRawPool(n: PlayerCount): Card[] {
 }
 
 export interface DealResult {
-  /** 人数分の配列、各要素はまだソート・ラッキー挿入前の7枚。 */
+  /** 人数分の配列、各要素はまだソート・チャンス挿入前の7枚。 */
   readonly hands: readonly (readonly Card[])[];
   /** 非公開の除去カード(HIDDEN_COUNT枚)。クライアントへは絶対に送らない。 */
   readonly hidden: readonly Card[];

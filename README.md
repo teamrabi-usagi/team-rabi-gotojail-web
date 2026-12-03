@@ -5,6 +5,16 @@
 自分の手札だけが自分に見えない(他の全員には見えている)という情報非対称性が核心メカニクス。
 Team RABIによるアナログゲームのWeb版(ネットワーク対戦)。
 
+### ルール(ver6)のあらまし
+
+- 3〜6人(2人はおまけルール)。全員、刑期トークン4枚から始めて4ラウンド遊ぶ。
+- 各自7枚の手札(セーフ札とボム)を、自分だけ見えないまま1枚ずつめくる。いつでもやめられる。ボムをめくったら爆発。
+- 左隣のプレイヤーがチャンスカードを1枚差し込む。セーフの間ならチャンス(次がセーフなら刑期を1枚返す)、
+  ボムの直前ならただのセーフ、ボムの中ならボムとして扱う(ボムの中に入れられた人は、そのラウンドを生き残れば刑期を1枚返せる)。
+- ラウンドの終わりに、生き残った人を「残りのセーフ枚数」が少ない順に並べ、r位は(r−1)枚、爆発した人は(人数−1)枚の
+  刑期を受け取る。最終ラウンドだけ3倍。
+- 4ラウンド後に刑期が最も少ない人の勝ち(同数なら最終ラウンドの順位が上の人)。
+
 ## 技術構成
 
 Node.js + TypeScript / Express / Socket.IO / Vite + Vanilla TypeScript / Vitest。
@@ -40,7 +50,7 @@ npm run dev:client
 ブラウザで <http://localhost:5173> を開く。Vite が `/socket.io` を :3000 のサーバーへ
 proxyするので、クライアント側にサーバーURLを書く必要はない。
 
-複数人での動作を確認するときは、**同じブラウザの通常タブを人数分(2〜5)開くだけでよい**。
+複数人での動作を確認するときは、**同じブラウザの通常タブを人数分(2〜6)開くだけでよい**。
 1つ目のタブで「新しいルームを作る」→ 表示されたルームコードを他のタブで入力して参加する。
 
 > `reconnectToken` は`sessionStorage`(キー `gotojail:session`)に保存される。
@@ -79,7 +89,7 @@ npm run typecheck
 ```
 src/
   shared/     型定義とゲームルールの純粋ロジック(Express/Socket.IO/DOMに依存しない)
-    rules/    deck / luckyPlacement / tokens / ante / flip / roundResolution / guardEventDeck
+    rules/    deck / luckyPlacement / flip / roundResolution / guardEventDeck
     game/     GameState・engine(ラウンド進行〜勝敗判定)・handsView(個別視点マスク)・公開state
   server/     Express + Socket.IO + ルーム管理 + ゲームセッション管理 + ラウンドタイマー
   client/     Vite + Vanilla TypeScript
