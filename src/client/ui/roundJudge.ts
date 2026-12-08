@@ -1,8 +1,9 @@
 /**
- * ラウンド終了時の「ジャッジ」演出。`game:round:resolved`を受けて1回だけ
- * フルスクリーンのオーバーレイを表示する。`document.body`へ直接追加し、
- * 通常の再描画サイクル(`renderGameView`のinnerHTML総入れ替え)とは無関係に
- * 自分でタイマー管理して消える(bluffToast.tsと同じ理由)。
+ * ラウンド終了時の「ジャッジ」演出。round_end(結果の確認待ち)の間だけ、フルスクリーンの
+ * オーバーレイで精算結果を表示し続ける。接続中の全員が「読んだ」を押すとサーバーが次へ進め、
+ * phaseが変わったところで消える。`document.body`へ直接追加し、通常の再描画サイクル
+ * (`renderGameView`のinnerHTML総入れ替え)とは切り離す。演出はラウンドごとに1回だけ再生し、
+ * 「読んだ」の状況が変わったときは確認欄だけを差し替える。
  *
  * 各プレイヤーの、このラウンドでまだめくっていなかった残りのカードを
  * ここで初めて全員に一斉公開する(`finalHand`/`flippedCountAtEnd`、
@@ -12,21 +13,73 @@
 import type { PublicGameState } from '../../shared/game/publicState.js';
 import type { RoundResolvedSummary } from '../../shared/game/state.js';
 import { cardArtSvg } from './cardArt.js';
+import { buildReadyPanel } from './readyPanel.js';
 
 const REVEAL_START_DELAY = 0.7;
 const CARD_STAGGER = 0.08;
-const OVERLAY_LIFETIME_MS = 4600;
+const ANNOUNCEMENT_DELAY = REVEAL_START_DELAY + 8 * CARD_STAGGER + 0.3;
+
+export interface RoundJudgeContext {
+  readonly selfPlayerId: string;
+  readonly names: ReadonlyMap<string, string>;
+  readonly disconnectedIds: ReadonlySet<string>;
+  readonly onRead: () => void;
+}
+
+/** 表示中のオーバーレイと、そのラウンド番号。 */
+let current: { readonly overlay: HTMLElement; readonly roundNo: number } | null = null;
 
 function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
   return names.get(playerId) ?? '(不明なプレイヤー)';
 }
 
-export function showRoundJudge(
-  summary: RoundResolvedSummary,
-  players: PublicGameState['players'],
-  selfPlayerId: string,
-  names: ReadonlyMap<string, string>,
-): void {
+/** round_end中ならジャッジを出す(出ていれば確認欄だけ更新)、それ以外なら消す。render()のたびに呼ぶ。 */
+export function syncRoundJudge(gameState: PublicGameState, context: RoundJudgeContext): void {
+  const summary = gameState.phase === 'round_end' ? gameState.lastRoundSummary : null;
+  if (summary === null) {
+    current?.overlay.remove();
+    current = null;
+    return;
+  }
+
+  if (current !== null && current.roundNo === summary.roundNo && current.overlay.isConnected) {
+    const existing = current.overlay.querySelector('.ready-panel');
+    const fresh = buildJudgeReadyPanel(gameState, context);
+    // 差し替えのたびにフェードインし直さないよう、表示済みの状態で置く。
+    fresh.style.animation = 'none';
+    fresh.style.opacity = '1';
+    existing?.replaceWith(fresh);
+    return;
+  }
+
+  current?.overlay.remove();
+  const overlay = buildOverlay(summary, gameState, context);
+  document.body.appendChild(overlay);
+  current = { overlay, roundNo: summary.roundNo };
+}
+
+function buildJudgeReadyPanel(gameState: PublicGameState, context: RoundJudgeContext): HTMLElement {
+  const isFinal = gameState.roundNo >= gameState.totalRounds;
+  const panel = buildReadyPanel({
+    playerIds: gameState.players.map((p) => p.playerId),
+    readyIds: gameState.roundResultReadyIds,
+    disconnectedIds: context.disconnectedIds,
+    selfPlayerId: context.selfPlayerId,
+    names: context.names,
+    buttonLabel: isFinal ? '読んだ(結果発表へ)' : '読んだ(次のラウンドへ)',
+    whenAllReady: isFinal ? '結果発表に進みます' : `ラウンド${gameState.roundNo + 1}のチャンス差し込みに進みます(砂時計は止まっています)`,
+    onReady: context.onRead,
+  });
+  panel.classList.add('judge-ready');
+  panel.style.animationDelay = `${ANNOUNCEMENT_DELAY + 0.2}s`;
+  return panel;
+}
+
+function buildOverlay(summary: RoundResolvedSummary, gameState: PublicGameState, context: RoundJudgeContext): HTMLElement {
+  const { selfPlayerId, names } = context;
+  const players = gameState.players;
+  const n = players.length;
+
   const overlay = document.createElement('div');
   overlay.className = 'judge-overlay';
 
@@ -39,7 +92,7 @@ export function showRoundJudge(
 
   const title = document.createElement('div');
   title.className = 'judge-title';
-  title.textContent = 'ジャッジ!';
+  title.textContent = summary.roundNo >= gameState.totalRounds ? '最終ジャッジ!' : `ラウンド${summary.roundNo} ジャッジ!`;
   modal.appendChild(title);
 
   const handsEl = document.createElement('div');
@@ -97,21 +150,39 @@ export function showRoundJudge(
   const ordered = [...summary.players].sort((x, y) => (x.rank ?? Infinity) - (y.rank ?? Infinity));
   const lines = ordered.map((p) => {
     const prisonerNumber = (players.find((pp) => pp.playerId === p.playerId)?.seat ?? 0) + 1;
+    const who = p.playerId === selfPlayerId ? 'あなた' : nameFor(names, p.playerId);
     const place = p.rank === null ? '爆発' : `${p.rank}位`;
-    const notes = [
-      ...(p.chanceReturned > 0 ? [`チャンスで${p.chanceReturned}枚返した`] : []),
-      ...(p.bombChanceReturned > 0 ? [`ボムの中のチャンスを抱えて生還、${p.bombChanceReturned}枚返した`] : []),
+    // ラウンド開始時の枚数から、受け取り・返却を順に並べて「なぜこの枚数か」を読めるようにする。
+    const before = p.sentence - p.received + p.chanceReturned + p.bombChanceReturned;
+    const steps = [
+      `+${p.received}`,
+      ...(p.chanceReturned > 0 ? [`−${p.chanceReturned}(チャンス)`] : []),
+      ...(p.bombChanceReturned > 0 ? [`−${p.bombChanceReturned}(ボムの中のチャンスを抱えて生還)`] : []),
     ];
-    const returned = notes.length > 0 ? `(${notes.join('、')})` : '';
-    return `<div>囚人番号${prisonerNumber}番 ${place}:刑期+${p.received}枚 → ${p.sentence}枚${returned}</div>`;
+    const line = document.createElement('div');
+    line.textContent = `囚人${prisonerNumber}番 ${who} ${place}:刑期 ${before} ${steps.join(' ')} → ${p.sentence}枚`;
+    return line;
   });
-  const heading = summary.multiplier > 1 ? `<div>🔥 最終ラウンド ×${summary.multiplier}!</div>` : '';
-  announcement.innerHTML = heading + lines.join('');
-  announcement.style.animationDelay = `${REVEAL_START_DELAY + 8 * CARD_STAGGER + 0.3}s`;
+  if (summary.multiplier > 1) {
+    const heading = document.createElement('div');
+    heading.textContent = `🔥 最終ラウンド ×${summary.multiplier}!`;
+    announcement.appendChild(heading);
+  }
+  lines.forEach((line) => announcement.appendChild(line));
+
+  const rule = document.createElement('div');
+  rule.className = 'judge-rule';
+  const m = summary.multiplier > 1 ? `×${summary.multiplier}` : '';
+  rule.textContent =
+    `生き残った人は残りセーフが少ない順に順位(同じ枚数なら同じ順位)。r位は(r−1)${m}枚、爆発は${n - 1}${m}枚。` +
+    (summary.timedOut ? ' ⌛時間切れで終了' : '');
+  announcement.appendChild(rule);
+
+  announcement.style.animationDelay = `${ANNOUNCEMENT_DELAY}s`;
   modal.appendChild(announcement);
 
-  overlay.appendChild(modal);
-  document.body.appendChild(overlay);
+  modal.appendChild(buildJudgeReadyPanel(gameState, context));
 
-  setTimeout(() => overlay.remove(), OVERLAY_LIFETIME_MS);
+  overlay.appendChild(modal);
+  return overlay;
 }

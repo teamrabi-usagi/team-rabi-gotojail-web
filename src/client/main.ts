@@ -10,7 +10,7 @@ import { createSocket, loadSession, saveSession, clearSession, type AppSocket } 
 import { renderLobbyForm, renderReconnecting, renderWaitingRoom } from './ui/lobby.js';
 import { renderGameView } from './ui/gameView.js';
 import { showBluffToast } from './ui/bluffToast.js';
-import { showRoundJudge } from './ui/roundJudge.js';
+import { syncRoundJudge } from './ui/roundJudge.js';
 
 const appRoot = document.getElementById('app');
 if (appRoot === null) {
@@ -65,17 +65,23 @@ function showWaitingRoom(): void {
   });
 }
 
+function disconnectedIds(): ReadonlySet<string> {
+  return new Set((currentRoom?.players ?? []).filter((p) => !p.connected).map((p) => p.id));
+}
+
 function showGameView(): void {
   if (self === null || currentGameState === null || currentHandsView === null) {
     return;
   }
+  const names = namesMap();
+  const away = disconnectedIds();
   renderGameView(
     app,
     currentGameState,
     currentHandsView,
     self.playerId,
-    namesMap(),
-    { roundSummaries, winnerIds },
+    names,
+    { roundSummaries, winnerIds, disconnectedIds: away },
     {
       onSubmit: (position) => socket.emit('game:luckyPlacement:submit', { position }),
       onFlip: () => socket.emit('game:flip'),
@@ -85,6 +91,12 @@ function showGameView(): void {
       onNextGameReady: () => socket.emit('game:nextGame:ready'),
     },
   );
+  syncRoundJudge(currentGameState, {
+    selfPlayerId: self.playerId,
+    names,
+    disconnectedIds: away,
+    onRead: () => socket.emit('game:roundResult:read'),
+  });
 }
 
 function render(): void {
@@ -144,12 +156,9 @@ socket.on('game:handsView', (handsView) => {
   }
 });
 
+// ジャッジ演出は公開stateのround_end(lastRoundSummary)から出す(再接続した人にも出るように)。ここでは記録だけ残す。
 socket.on('game:round:resolved', (summary) => {
-  if (self !== null && currentGameState !== null) {
-    showRoundJudge(summary, currentGameState.players, self.playerId, namesMap());
-  }
   roundSummaries.push(summary);
-  render();
 });
 
 socket.on('game:ended', (payload) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGameState, flipCard, respondToGuardEvent, stop, submitLuckyPlacement } from '../src/shared/game/engine.js';
+import { advanceFromRoundEnd, createGameState, flipCard, respondToGuardEvent, stop, submitLuckyPlacement } from '../src/shared/game/engine.js';
 import { forcedPosition } from '../src/shared/rules/luckyPlacement.js';
 import { remainingSafeCount } from '../src/shared/rules/flip.js';
 import { seededRng } from './rng.js';
@@ -94,7 +94,7 @@ describe('flipCard', () => {
 describe('stop', () => {
   it('marks the player as stopped and rejects further flips', () => {
     const { ids, state } = startActiveGame(3, 10);
-    const result = stop(state, ids[0] as string, seededRng(11), 0);
+    const result = stop(state, ids[0] as string, 0);
     expect(result.ok).toBe(true);
     expect(state.players[ids[0] as string]?.progress?.stopped).toBe(true);
 
@@ -104,23 +104,23 @@ describe('stop', () => {
 
   it('rejects stopping for a nonexistent player', () => {
     const { state } = startActiveGame(2, 13);
-    const result = stop(state, 'ghost', seededRng(14), 0);
+    const result = stop(state, 'ghost', 0);
     expect(result.ok).toBe(false);
   });
 });
 
 describe('round auto-resolution (all players done)', () => {
-  it('resolves the round once every player has busted or stopped, and advances roundNo', () => {
+  it('resolves the round once every player has busted or stopped, waits on the result, then advances roundNo', () => {
     const { ids, state } = startActiveGame(2, 20);
 
     // stop both players immediately -> round should auto-resolve
-    const r1 = stop(state, ids[0] as string, seededRng(21), 1000);
+    const r1 = stop(state, ids[0] as string, 1000);
     expect(r1.ok).toBe(true);
     if (r1.ok) {
       expect(r1.roundSummary).toBeNull(); // not everyone done yet
     }
 
-    const r2 = stop(state, ids[1] as string, seededRng(22), 2000);
+    const r2 = stop(state, ids[1] as string, 2000);
     expect(r2.ok).toBe(true);
     if (r2.ok) {
       expect(r2.roundSummary).not.toBeNull();
@@ -128,16 +128,24 @@ describe('round auto-resolution (all players done)', () => {
       expect(r2.roundSummary?.timedOut).toBe(false);
     }
 
+    // 結果の確認待ち: 次のラウンドはまだ配らず、砂時計も止まっている。
+    expect(state.roundNo).toBe(1);
+    expect(state.phase).toBe('round_end');
+    expect(state.lastRoundSummary?.roundNo).toBe(1);
+    expect(state.roundEndsAt).toBeNull();
+
+    expect(advanceFromRoundEnd(state, seededRng(21)).ok).toBe(true);
     expect(state.roundNo).toBe(2);
     expect(state.phase).toBe('round_setup');
+    expect(state.lastRoundSummary).toBeNull();
   });
 
   it('carries the remaining timer seconds forward when the round ends early (not by timeout)', () => {
     const { ids, state } = startActiveGame(2, 23);
     const roundStartedAt = state.roundEndsAt! - state.roundTimerSeconds * 1000;
 
-    stop(state, ids[0] as string, seededRng(24), roundStartedAt + 1000);
-    const result = stop(state, ids[1] as string, seededRng(25), roundStartedAt + 1000);
+    stop(state, ids[0] as string, roundStartedAt + 1000);
+    const result = stop(state, ids[1] as string, roundStartedAt + 1000);
     expect(result.ok).toBe(true);
     if (result.ok) {
       // ended 1 second (1000ms) into a 300s round -> ~299s should carry over
@@ -152,8 +160,11 @@ describe('game end after TOTAL_ROUNDS', () => {
 
     for (let round = 1; round <= 4; round++) {
       // stop both players immediately each round to move things along quickly
-      stop(state, ids[0] as string, seededRng(100 + round), round * 10000);
-      const result = stop(state, ids[1] as string, seededRng(200 + round), round * 10000);
+      stop(state, ids[0] as string, round * 10000);
+      const result = stop(state, ids[1] as string, round * 10000);
+      expect(state.phase).toBe('round_end');
+      expect(state.winnerIds).toBeNull();
+      advanceFromRoundEnd(state, seededRng(200 + round));
 
       if (round < 4) {
         expect(state.phase).toBe('round_setup');
@@ -207,8 +218,8 @@ describe('ver6 settlement through the engine', () => {
     // a: 4枚(セーフ4枚)全部めくって残り0。b: 1枚めくってやめる(残り3)。c: 爆発するまでめくる。
     for (let i = 0; i < 4; i++) flipCard(state, a, seededRng(2), 10);
     flipCard(state, b, seededRng(3), 10);
-    stop(state, b, seededRng(4), 10);
-    stop(state, a, seededRng(5), 10);
+    stop(state, b, 10);
+    stop(state, a, 10);
     let last = flipCard(state, c, seededRng(6), 10);
     while (last.ok && last.roundSummary === null) last = flipCard(state, c, seededRng(6), 10);
     expect(last.ok).toBe(true);
@@ -221,7 +232,8 @@ describe('ver6 settlement through the engine', () => {
       [null, 0, 2, 6],
     ]);
     expect(state.players[b]!.receivedByRound).toEqual([1]);
-    expect(state.roundNo).toBe(2);
+    expect(state.roundNo).toBe(1);
+    expect(state.phase).toBe('round_end');
   });
 
   it('chance: the next safe flip returns 1 sentence token, never below 0', () => {
@@ -266,8 +278,8 @@ describe('ver6 settlement through the engine', () => {
     state.players[p1]!.sentence = 2;
     // p0: 4枚めくって残り0(1位)。p1: すぐやめる(残り3、2位で(2-1)*3=3枚受け取り、生還で1枚返す)。
     for (let i = 0; i < 4; i++) flipCard(state, p0, seededRng(1), 10);
-    stop(state, p0, seededRng(1), 10);
-    const r = stop(state, p1, seededRng(1), 10);
+    stop(state, p0, 10);
+    const r = stop(state, p1, 10);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const p1Row = r.roundSummary!.players.find((p) => p.playerId === p1)!;
@@ -278,10 +290,10 @@ describe('ver6 settlement through the engine', () => {
     const again = startWithHands([SAFE3, SAFE3], [3, 5]);
     const [q0, q1] = again.ids as [string, string];
     again.state.players[q1]!.sentence = 0;
-    stop(again.state, q0, seededRng(2), 10);
+    stop(again.state, q0, 10);
     flipCard(again.state, q1, seededRng(2), 10);
     flipCard(again.state, q1, seededRng(2), 10);
-    const r2 = stop(again.state, q1, seededRng(2), 10);
+    const r2 = stop(again.state, q1, 10);
     expect(r2.ok).toBe(true);
     if (!r2.ok) return;
     const q1Row = r2.roundSummary!.players.find((p) => p.playerId === q1)!;
@@ -297,9 +309,9 @@ describe('ver6 settlement through the engine', () => {
     state.players[c]!.sentence = 1;
 
     // a: すぐやめる(残り4) -> 2位で(2-1)*3=3。b: 1枚めくってやめる(残り3) -> 1位で0。c: 爆発 -> (3-1)*3=6。
-    stop(state, a, seededRng(1), 10);
+    stop(state, a, 10);
     flipCard(state, b, seededRng(1), 10);
-    stop(state, b, seededRng(1), 10);
+    stop(state, b, 10);
     let r = flipCard(state, c, seededRng(1), 10);
     while (r.ok && r.roundSummary === null) r = flipCard(state, c, seededRng(1), 10);
     expect(r.ok).toBe(true);
@@ -311,7 +323,9 @@ describe('ver6 settlement through the engine', () => {
       [1, 0, 5],
       [null, 6, 7],
     ]);
-    // a と b は刑期5で並ぶが、最終ラウンドで受け取った枚数が少ない b の勝ち。
+    // a と b は刑期5で並ぶが、最終ラウンドで受け取った枚数が少ない b の勝ち。結果を読んでから結果発表へ。
+    expect(state.phase).toBe('round_end');
+    expect(advanceFromRoundEnd(state, seededRng(1)).ok).toBe(true);
     expect(state.phase).toBe('game_end');
     expect(state.winnerIds).toEqual([b]);
   });
@@ -340,12 +354,12 @@ describe('guard-marked card events', () => {
 
       // everyone (including the target) is blocked from flipping/stopping while pending.
       expect(flipCard(state, targetId, seededRng(1), 1001).ok).toBe(false);
-      expect(stop(state, nonTargetId, seededRng(2), 1001).ok).toBe(false);
+      expect(stop(state, nonTargetId, 1001).ok).toBe(false);
 
       // only the target may respond; anyone else is rejected.
-      expect(respondToGuardEvent(state, nonTargetId, 2, seededRng(3), 1002).ok).toBe(false);
+      expect(respondToGuardEvent(state, nonTargetId, 2, 1002).ok).toBe(false);
 
-      const responded = respondToGuardEvent(state, targetId, 2, seededRng(4), 1002);
+      const responded = respondToGuardEvent(state, targetId, 2, 1002);
       expect(responded.ok).toBe(true);
       if (responded.ok) {
         expect(responded.resolved.count).toBe(2);

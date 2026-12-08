@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGameState, flipCard, respondToGuardEvent, stop, submitLuckyPlacement } from '../src/shared/game/engine.js';
+import { advanceFromRoundEnd, createGameState, flipCard, respondToGuardEvent, stop, submitLuckyPlacement } from '../src/shared/game/engine.js';
 import { forcedPosition } from '../src/shared/rules/luckyPlacement.js';
 import { finalStandingRanks } from '../src/shared/rules/roundResolution.js';
 import { STARTING_SENTENCE, TOTAL_ROUNDS, type GameState, type RoundResolvedSummary } from '../src/shared/game/state.js';
@@ -55,20 +55,25 @@ describe('full 4-round game simulation', () => {
               }
               if (state.pendingGuardEvent !== null) {
                 now += 1;
-                const responded = respondToGuardEvent(state, state.pendingGuardEvent.targetPlayerId, 3, rng, now);
+                const responded = respondToGuardEvent(state, state.pendingGuardEvent.targetPlayerId, 3, now);
                 expect(responded.ok).toBe(true);
                 if (responded.ok) addBombReturns(responded.roundSummary);
               }
             }
             if (state.phase === 'round_active' && player.progress !== null && !player.progress.busted && !player.progress.stopped && player.progress.flippedCount < player.hand!.length) {
               now += 1;
-              const stopped = stop(state, id, rng, now);
+              const stopped = stop(state, id, now);
               expect(stopped.ok).toBe(true);
               if (stopped.ok) addBombReturns(stopped.roundSummary);
             }
             if (state.phase !== 'round_active') break;
           }
 
+          if (state.phase === 'round_end') {
+            // 全員が結果を読んだ扱いで先へ進める(最終ラウンドの後は結果発表)。
+            expect(state.lastRoundSummary?.roundNo).toBe(state.roundNo);
+            expect(advanceFromRoundEnd(state, rng).ok).toBe(true);
+          }
           if (state.phase === 'round_setup') {
             roundsPlayed += 1;
             now += 1;

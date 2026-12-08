@@ -106,6 +106,8 @@ export interface ClientToServerEvents {
   /** 看守イベントの対象者のみ。指定された隣人があと何枚捨てられるかを(嘘でもよい)回答する。 */
   'game:guardEvent:respond': (payload: { count: number }) => void;
   'chat:send': (payload: { text: string }) => void;
+  /** ラウンド結果の表示中(round_end)のみ。接続中の全員が押すと、次のラウンド(最終ラウンドの後は結果発表)へ進む。 */
+  'game:roundResult:read': () => void;
   /** 結果発表中のみ。接続中の全員が押すと、同じメンバーで次のゲームが始まる。 */
   'game:nextGame:ready': () => void;
 }

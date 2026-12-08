@@ -19,6 +19,8 @@ export interface GameViewCallbacks extends LuckyPlacementCallbacks, ChatCallback
 export interface GameViewLog {
   readonly roundSummaries: readonly RoundResolvedSummary[];
   readonly winnerIds: readonly string[] | null;
+  /** 切断中のplayerId(確認待ちでは待たない人として表示する)。 */
+  readonly disconnectedIds: ReadonlySet<string>;
 }
 
 const PHASE_ORDER: readonly PublicGameState['phase'][] = ['round_setup', 'round_active', 'round_end', 'game_end'];
@@ -50,7 +52,7 @@ export function renderGameView(
   const winnerIds = log.winnerIds ?? (gameState.phase === 'game_end' ? gameState.winnerIds : null);
 
   // 結果発表中の再描画(「次のゲームへ」の準備状況の更新)で演出を最初から再生し直さないよう、既存の画面をその場で更新する。
-  if (winnerIds !== null && updateGameEndInPlace(container, gameState, selfPlayerId, names, callbacks)) {
+  if (winnerIds !== null && updateGameEndInPlace(container, gameState, selfPlayerId, names, log.disconnectedIds, callbacks)) {
     return;
   }
 
@@ -75,7 +77,7 @@ export function renderGameView(
   container.appendChild(phaseStepper);
 
   if (winnerIds !== null) {
-    renderGameEnd(container, gameState, selfPlayerId, names, winnerIds, callbacks);
+    renderGameEnd(container, gameState, selfPlayerId, names, winnerIds, log.disconnectedIds, callbacks);
     return;
   }
 
@@ -102,6 +104,10 @@ export function renderGameView(
   } else if (gameState.phase === 'round_active' && gameState.pendingGuardEvent !== null) {
     const pausedLabel = document.createElement('div');
     pausedLabel.textContent = '⏸ 看守イベントのため一時停止中';
+    header.appendChild(pausedLabel);
+  } else if (gameState.phase === 'round_end') {
+    const pausedLabel = document.createElement('div');
+    pausedLabel.textContent = `⏸ ラウンド結果の確認中(砂時計は止まっています。次のラウンドは残り${gameState.roundTimerSeconds}秒から)`;
     header.appendChild(pausedLabel);
   }
 

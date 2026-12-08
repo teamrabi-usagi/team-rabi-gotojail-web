@@ -8,9 +8,11 @@
 
 import type { Rng } from '../../shared/types.js';
 import {
+  advanceFromRoundEnd,
   createGameState,
   flipCard,
   markReadyForNextGame,
+  markRoundResultRead,
   respondToGuardEvent,
   stop,
   submitLuckyPlacement,
@@ -24,6 +26,15 @@ import { MAX_PLAYERS, MIN_PLAYERS, type Room, type StoreResult } from '../rooms/
 
 function fail<T>(code: string, message: string): StoreResult<T> {
   return { ok: false, code, message };
+}
+
+/**
+ * 接続中の全員がreadyIdsに入っているか。切断中の人は待たない(切断したままだと誰も先へ進めなくなるため。
+ * 座席は残るので、戻れば続きから参加できる)。接続中が0人なら進めない。
+ */
+function allConnectedReady(room: Room, readyIds: readonly string[]): boolean {
+  const connected = room.players.filter((p) => p.socketId !== null);
+  return connected.length > 0 && connected.every((p) => readyIds.includes(p.id));
 }
 
 export class GameManager {
@@ -57,6 +68,10 @@ export class GameManager {
     if ((state as Partial<GameState>).rulesVersion !== RULES_VERSION) {
       return false;
     }
+    // 結果の確認待ちを入れる前に保存されたsnapshotには、そのためのフィールドが無い(その時点ではround_endに留まらないので空でよい)。
+    const saved = state as Partial<GameState>;
+    state.lastRoundSummary = saved.lastRoundSummary ?? null;
+    state.roundResultReadyIds = saved.roundResultReadyIds ?? [];
     this.games.set(code, state);
     return true;
   }
@@ -106,7 +121,32 @@ export class GameManager {
     if (state === undefined) {
       return { ok: false, code: 'NO_GAME', message: 'このルームはまだゲームを開始していません' };
     }
-    return stop(state, playerId, this.rng, now);
+    return stop(state, playerId, now);
+  }
+
+  /** ラウンド結果の表示中に「読んだ」を押す。押した結果、全員が揃って次へ進んだらadvanced=true。 */
+  readRoundResult(room: Room, playerId: string): StoreResult<{ advanced: boolean }> {
+    const state = this.games.get(room.code);
+    if (state === undefined) {
+      return fail('NO_GAME', 'このルームはまだゲームを開始していません');
+    }
+    const result = markRoundResultRead(state, playerId);
+    if (!result.ok) {
+      return fail(result.code, result.message);
+    }
+    return { ok: true, value: { advanced: this.advanceRoundIfAllRead(room) } };
+  }
+
+  /**
+   * 接続中の全員がラウンド結果を「読んだ」なら、次のラウンドの配布(最終ラウンドの後は結果発表)へ進める。
+   * 切断で条件が揃うこともあるので、disconnect時にも呼ぶ。
+   */
+  advanceRoundIfAllRead(room: Room): boolean {
+    const state = this.games.get(room.code);
+    if (state === undefined || state.phase !== 'round_end' || !allConnectedReady(room, state.roundResultReadyIds)) {
+      return false;
+    }
+    return advanceFromRoundEnd(state, this.rng).ok;
   }
 
   /** 結果発表中に「次のゲームへ」を押す。押した結果、全員が揃って次のゲームが始まったらrestarted=true。 */
@@ -124,16 +164,11 @@ export class GameManager {
 
   /**
    * 接続中の全員が「次のゲームへ」を押していれば、同じ座席順で新しいゲームを始める。
-   * 切断中の人は待たない(切断したままだと誰も先へ進めなくなるため)。座席は残るので、戻れば次のゲームに参加できる。
    * 切断で条件が揃うこともあるので、disconnect時にも呼ぶ。
    */
   startNextGameIfAllReady(room: Room): boolean {
     const state = this.games.get(room.code);
-    if (state === undefined || state.phase !== 'game_end') {
-      return false;
-    }
-    const connected = room.players.filter((p) => p.socketId !== null);
-    if (connected.length === 0 || !connected.every((p) => state.nextGameReadyIds.includes(p.id))) {
+    if (state === undefined || state.phase !== 'game_end' || !allConnectedReady(room, state.nextGameReadyIds)) {
       return false;
     }
     this.games.set(room.code, createGameState(state.playerOrder, this.rng));
@@ -145,6 +180,6 @@ export class GameManager {
     if (state === undefined) {
       return { ok: false, code: 'NO_GAME', message: 'このルームはまだゲームを開始していません' };
     }
-    return respondToGuardEvent(state, playerId, count, this.rng, now);
+    return respondToGuardEvent(state, playerId, count, now);
   }
 }

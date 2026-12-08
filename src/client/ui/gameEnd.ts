@@ -8,6 +8,7 @@
 
 import type { PublicGameState } from '../../shared/game/publicState.js';
 import { finalStandingRanks } from '../../shared/rules/roundResolution.js';
+import { buildReadyPanel } from './readyPanel.js';
 
 function nameFor(names: ReadonlyMap<string, string>, playerId: string): string {
   return names.get(playerId) ?? '(不明なプレイヤー)';
@@ -55,33 +56,25 @@ export interface GameEndCallbacks {
   readonly onNextGameReady: () => void;
 }
 
-/** 「次のゲームへ」ボタンと、押した人の一覧。接続中の全員が押すと同じメンバー・同じルールで次のゲームが始まる。 */
+/** 「次のゲームへ」ボタンと確認状況。接続中の全員が押すと同じメンバー・同じルールで次のゲームが始まる。 */
 function buildNextGamePanel(
   gameState: PublicGameState,
   selfPlayerId: string,
   names: ReadonlyMap<string, string>,
+  disconnectedIds: ReadonlySet<string>,
   callbacks: GameEndCallbacks,
 ): HTMLElement {
-  const panel = document.createElement('div');
-  panel.className = 'next-game';
-
-  const ready = gameState.nextGameReadyIds;
-  const selfReady = ready.includes(selfPlayerId);
-
-  const button = document.createElement('button');
-  button.textContent = selfReady ? '他のプレイヤーを待っています…' : '次のゲームへ';
-  button.disabled = selfReady;
-  button.addEventListener('click', () => callbacks.onNextGameReady());
-  panel.appendChild(button);
-
-  const status = document.createElement('div');
-  status.className = 'next-game-status';
-  const readyNames = ready.map((id) => (id === selfPlayerId ? 'あなた' : nameFor(names, id)));
-  status.textContent =
-    `準備OK ${ready.length} / ${gameState.players.length}人${readyNames.length > 0 ? `(${readyNames.join(', ')})` : ''}` +
-    ' ※全員が押すと、同じメンバーで次のゲームが始まります(切断中の人は待ちません)';
-  panel.appendChild(status);
-
+  const panel = buildReadyPanel({
+    playerIds: gameState.players.map((p) => p.playerId),
+    readyIds: gameState.nextGameReadyIds,
+    disconnectedIds,
+    selfPlayerId,
+    names,
+    buttonLabel: '次のゲームへ',
+    whenAllReady: '同じメンバーで次のゲームが始まります',
+    onReady: callbacks.onNextGameReady,
+  });
+  panel.classList.add('next-game');
   return panel;
 }
 
@@ -91,13 +84,14 @@ export function updateGameEndInPlace(
   gameState: PublicGameState,
   selfPlayerId: string,
   names: ReadonlyMap<string, string>,
+  disconnectedIds: ReadonlySet<string>,
   callbacks: GameEndCallbacks,
 ): boolean {
   const existing = container.querySelector('.game-end .next-game');
   if (existing === null) {
     return false;
   }
-  const fresh = buildNextGamePanel(gameState, selfPlayerId, names, callbacks);
+  const fresh = buildNextGamePanel(gameState, selfPlayerId, names, disconnectedIds, callbacks);
   // 差し替えのたびにフェードインし直さないよう、表示済みの状態で置く。
   fresh.style.animation = 'none';
   fresh.style.opacity = '1';
@@ -111,6 +105,7 @@ export function renderGameEnd(
   selfPlayerId: string,
   names: ReadonlyMap<string, string>,
   winnerIds: readonly string[],
+  disconnectedIds: ReadonlySet<string>,
   callbacks: GameEndCallbacks,
 ): void {
   const root = document.createElement('div');
@@ -167,7 +162,7 @@ export function renderGameEnd(
   }
   root.appendChild(finalMessage);
 
-  const nextGame = buildNextGamePanel(gameState, selfPlayerId, names, callbacks);
+  const nextGame = buildNextGamePanel(gameState, selfPlayerId, names, disconnectedIds, callbacks);
   nextGame.style.animationDelay = `${finalDelay + 0.6}s`;
   root.appendChild(nextGame);
 

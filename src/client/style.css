@@ -566,17 +566,50 @@ button.secondary {
   animation: gameEndFadeIn 0.8s ease forwards;
 }
 
-/* 結果発表の最後に出す「次のゲームへ」欄。演出が終わってから表示する。 */
-.next-game {
+/* 「全員が押したら次へ」の確認欄(ラウンド結果のジャッジと結果発表で共通)。演出が終わってから表示する。 */
+.ready-panel {
   margin-top: 20px;
   opacity: 0;
   animation: gameEndFadeIn 0.8s ease forwards;
 }
 
-.next-game-status {
+.ready-panel-summary {
   margin-top: 8px;
   font-size: 0.85rem;
-  opacity: 0.8;
+  opacity: 0.85;
+}
+
+.ready-panel-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.ready-chip {
+  font-size: 0.85rem;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-accent);
+}
+
+.ready-chip--ready {
+  background: var(--color-safe);
+  border-color: var(--color-safe);
+  color: #1b1410;
+  font-weight: bold;
+}
+
+.ready-chip--waiting {
+  color: var(--color-accent);
+}
+
+.ready-chip--away {
+  border-style: dashed;
+  opacity: 0.6;
 }
 
 @keyframes gameEndFadeIn {
@@ -831,9 +864,18 @@ button.secondary {
   height: 36px;
 }
 
+.judge-rule {
+  margin-top: 8px;
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: var(--color-text);
+  opacity: 0.8;
+}
+
 .judge-announcement {
-  font-size: 1.1rem;
+  font-size: 1.05rem;
   font-weight: bold;
+  text-align: left;
   color: var(--color-accent);
   opacity: 0;
   transform: translateY(10px);

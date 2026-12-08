@@ -147,14 +147,37 @@ export function registerSocketHandlers(
         return;
       }
 
-      // 結果発表中に「次のゲームへ」を押していない人が抜けると、残り全員が揃ったことになる場合がある。
-      const restarted = gameManager.startNextGameIfAllReady(left.room);
+      // ラウンド結果の「読んだ」/結果発表の「次のゲームへ」を押していない人が抜けると、残り全員が揃ったことになる場合がある。
+      const advanced = gameManager.advanceRoundIfAllRead(left.room) || gameManager.startNextGameIfAllReady(left.room);
 
       await broadcastRoomState(io, store, persist, left.room);
-      if (restarted) {
+      if (advanced) {
         broadcastGameStateRaw(io, store, gameManager, left.room);
         broadcastHandsView(io, store, gameManager, left.room);
+        emitGameEndedIfNeeded(io, gameManager, left.room);
       }
+    });
+
+    socket.on('game:roundResult:read', async () => {
+      const binding = store.getBySocket(socket.id);
+      if (binding === null) {
+        socket.emit('game:error', NOT_IN_ROOM_ERROR);
+        return;
+      }
+
+      const result = gameManager.readRoundResult(binding.room, binding.player.id);
+      if (!result.ok) {
+        socket.emit('game:error', { code: result.code, message: result.message });
+        return;
+      }
+
+      if (!(await persist(binding.room))) {
+        socket.emit('game:error', PERSISTENCE_FAILED_ERROR);
+        return;
+      }
+      broadcastGameStateRaw(io, store, gameManager, binding.room);
+      broadcastHandsView(io, store, gameManager, binding.room);
+      emitGameEndedIfNeeded(io, gameManager, binding.room);
     });
 
     socket.on('game:nextGame:ready', async () => {

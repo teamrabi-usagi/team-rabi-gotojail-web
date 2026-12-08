@@ -82,6 +82,8 @@ export function createGameState(playerIds: readonly string[], rng: Rng): GameSta
     pendingGuardEvent: null,
     winnerIds: null,
     nextGameReadyIds: [],
+    lastRoundSummary: null,
+    roundResultReadyIds: [],
   };
 
   setupRound(state, rng);
@@ -97,6 +99,8 @@ export function setupRound(state: GameState, rng: Rng): void {
   state.bustOrder = [];
   state.roundEndsAt = null;
   state.pendingGuardEvent = null;
+  state.lastRoundSummary = null;
+  state.roundResultReadyIds = [];
 
   // 配布: メインプールをシャッフルして配り、各自の7枚を安全側ソートする。
   const { hands } = dealMainPool(n, rng);
@@ -180,10 +184,11 @@ function allPlayersDone(state: GameState): boolean {
 }
 
 /**
- * ラウンド終了条件(timedOut、または全員done)を満たしていれば、順位付けと刑期の受け取り、
- * 終局判定(4ラウンド目の後)・次ラウンドのセットアップまでを1回でまとめて行う。満たしていなければnull。
+ * ラウンド終了条件(timedOut、または全員done)を満たしていれば、順位付けと刑期の受け取りを行い、
+ * round_end(結果の確認待ち)に入る。満たしていなければnull。
+ * 次のラウンド(最終ラウンドの後は結果発表)へは、全員が結果を読んでから advanceFromRoundEnd() で進む。
  */
-export function finishRoundIfReady(state: GameState, rng: Rng, now: number, timedOut: boolean): RoundResolvedSummary | null {
+export function finishRoundIfReady(state: GameState, now: number, timedOut: boolean): RoundResolvedSummary | null {
   if (state.phase !== 'round_active') {
     return null;
   }
@@ -231,17 +236,46 @@ export function finishRoundIfReady(state: GameState, rng: Rng, now: number, time
   };
 
   state.phase = 'round_end';
-
-  if (state.roundNo >= TOTAL_ROUNDS) {
-    finishGame(state);
-  } else {
-    setupRound(state, rng);
-  }
+  state.lastRoundSummary = summary;
+  state.roundResultReadyIds = [];
 
   return summary;
 }
 
-/** 砂時計の持ち越し: 時間切れなら次ラウンドは満タン、そうでなければ残り時間をそのまま次ラウンドへ。 */
+/** round_end(ラウンド結果の表示中)に「読んだ」を押したことを記録する。二度押しは無視する。 */
+export function markRoundResultRead(state: GameState, playerId: string): EngineResult {
+  if (state.phase !== 'round_end') {
+    return fail('INVALID_PHASE', 'ラウンドの結果を表示中ではありません');
+  }
+  if (getPlayer(state, playerId) === undefined) {
+    return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
+  }
+  if (!state.roundResultReadyIds.includes(playerId)) {
+    state.roundResultReadyIds.push(playerId);
+  }
+  return { ok: true };
+}
+
+/**
+ * round_endから先へ進める: 最終ラウンドの後なら終局判定して結果発表(game_end)へ、それ以外は次ラウンドの配布へ。
+ * 「全員が読んだか」の判定は接続状態を知っている呼び出し側(GameManager)で行う。
+ */
+export function advanceFromRoundEnd(state: GameState, rng: Rng): EngineResult {
+  if (state.phase !== 'round_end') {
+    return fail('INVALID_PHASE', 'ラウンドの結果を表示中ではありません');
+  }
+  if (state.roundNo >= TOTAL_ROUNDS) {
+    state.lastRoundSummary = null;
+    state.roundResultReadyIds = [];
+    finishGame(state);
+  } else {
+    setupRound(state, rng);
+  }
+  return { ok: true };
+}
+
+/** 砂時計の持ち越し: 時間切れなら次ラウンドは満タン、そうでなければ残り時間をそのまま次ラウンドへ。
+ * 結果の確認待ち(round_end)の間はroundEndsAtをnullのままにするので、砂時計は進まない。 */
 function carryTimer(state: GameState, now: number, timedOut: boolean): number {
   const remainingMs = state.roundEndsAt !== null ? Math.max(0, state.roundEndsAt - now) : 0;
   const timerCarrySeconds = timedOut ? ROUND_TIMER_SECONDS : Math.ceil(remainingMs / 1000);
@@ -360,7 +394,7 @@ export function flipCard(state: GameState, playerId: string, rng: Rng, now: numb
     guardEvent = triggerGuardEvent(state, playerId, rng, now);
   }
 
-  const roundSummary = finishRoundIfReady(state, rng, now, false);
+  const roundSummary = finishRoundIfReady(state, now, false);
 
   return {
     ok: true,
@@ -378,7 +412,7 @@ export type StopResult =
   | { readonly ok: false; readonly code: string; readonly message: string };
 
 /** 自分の意思で、このラウンドはこれ以上めくらないと宣言する。 */
-export function stop(state: GameState, playerId: string, rng: Rng, now: number): StopResult {
+export function stop(state: GameState, playerId: string, now: number): StopResult {
   if (state.phase !== 'round_active') {
     return fail('INVALID_PHASE', 'やめを宣言できるフェーズではありません');
   }
@@ -395,7 +429,7 @@ export function stop(state: GameState, playerId: string, rng: Rng, now: number):
   }
 
   player.progress = stopFlipping(player.progress);
-  const roundSummary = finishRoundIfReady(state, rng, now, false);
+  const roundSummary = finishRoundIfReady(state, now, false);
 
   return { ok: true, roundSummary };
 }
@@ -412,7 +446,7 @@ export type RespondToGuardEventResult =
   | { readonly ok: false; readonly code: string; readonly message: string };
 
 /** 看守イベントの対象者が、指定された隣人について「あと何枚捨てられるか」を回答する。回答した瞬間にタイマーが再開する。 */
-export function respondToGuardEvent(state: GameState, playerId: string, count: number, rng: Rng, now: number): RespondToGuardEventResult {
+export function respondToGuardEvent(state: GameState, playerId: string, count: number, now: number): RespondToGuardEventResult {
   if (state.phase !== 'round_active') {
     return fail('INVALID_PHASE', '看守イベントに回答できるフェーズではありません');
   }
@@ -430,7 +464,7 @@ export function respondToGuardEvent(state: GameState, playerId: string, count: n
   state.pendingGuardEvent = null;
   state.roundEndsAt = now + pending.pausedRemainingMs;
 
-  const roundSummary = finishRoundIfReady(state, rng, now, false);
+  const roundSummary = finishRoundIfReady(state, now, false);
 
   return {
     ok: true,

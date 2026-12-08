@@ -41,7 +41,7 @@ export function startRoundTimerWatcher(
         continue;
       }
 
-      const summary = finishRoundIfReady(state, gameManager.getRng(), Date.now(), true);
+      const summary = finishRoundIfReady(state, Date.now(), true);
       if (summary === null) {
         continue;
       }

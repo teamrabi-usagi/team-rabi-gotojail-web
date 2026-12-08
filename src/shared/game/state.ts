@@ -16,7 +16,8 @@ export const ROUND_TIMER_SECONDS = 300;
 /** 保存済みsnapshotのルール版。これと違うゲーム(ver6より前のルール)は復元しない。 */
 export const RULES_VERSION = 6;
 
-export type RoundPhase = 'round_setup' | 'round_active' | 'round_end' | 'game_end';
+/** round_endはラウンド結果の確認待ち(接続中の全員が「読んだ」を押すまで止まる。砂時計も止まったまま)。 */
+export type RoundPhase ='round_setup' | 'round_active' | 'round_end' | 'game_end';
 
 export interface PlayerGameState {
   readonly playerId: string;
@@ -105,4 +106,8 @@ export interface GameState {
   winnerIds: readonly string[] | null;
   /** game_end中に「次のゲームへ」を押したplayerId。接続中の全員が揃うと同じメンバーで次のゲームを始める。 */
   nextGameReadyIds: string[];
+  /** round_end中だけnullでない。直前のラウンドの精算結果(全員が読み終えるまで表示し続ける。再接続した人にも見せる)。 */
+  lastRoundSummary: RoundResolvedSummary | null;
+  /** round_end中に結果を「読んだ」を押したplayerId。接続中の全員が揃うと次のラウンド(最終ラウンドの後は結果発表)へ進む。 */
+  roundResultReadyIds: string[];
 }
