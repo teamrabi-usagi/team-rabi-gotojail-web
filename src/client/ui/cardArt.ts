@@ -10,10 +10,10 @@ import guardRabbitSvg from '../assets/guard-rabbit.svg?raw';
 export type CardArtKind = CardKind | 'hidden';
 
 const CARD_VIEWBOX = '0 0 60 84';
-const INK = '#1d1720';
+export const INK = '#1d1720';
 const RED = '#b3263a';
-const DELA = `font-family="'Dela Gothic One', sans-serif"`;
-const ZEN = `font-family="'Zen Kaku Gothic New', sans-serif" font-weight="900"`;
+export const DELA = `font-family="'Dela Gothic One', sans-serif"`;
+export const ZEN = `font-family="'Zen Kaku Gothic New', sans-serif" font-weight="900"`;
 
 /** キットの地色(内側)。外側は白ふち。 */
 const FILL = {
@@ -23,13 +23,13 @@ const FILL = {
 } as const;
 
 /** 白ふち + 内側の地色。 */
-function frame(fill: string): string {
+export function frame(fill: string): string {
   return `<rect x="0.5" y="0.5" width="59" height="83" rx="5" fill="#ffffff"/>
     <rect x="3" y="3" width="54" height="78" rx="3.5" fill="${fill}"/>`;
 }
 
 /** 上辺中央の OPEN(白地に黒文字)と、下辺中央の上下逆さ CLOSE(黒地に白文字)。 */
-function openClose(): string {
+export function openClose(): string {
   return `
     <rect x="21" y="5" width="18" height="6" rx="3" fill="#ffffff" stroke="${INK}" stroke-width="0.8"/>
     <text x="30" y="9.6" text-anchor="middle" font-size="4.2" fill="${INK}" ${DELA}>OPEN</text>
@@ -39,11 +39,11 @@ function openClose(): string {
     </g>`;
 }
 
-function title(text: string, size: number, y = 61): string {
+export function title(text: string, size: number, y = 61): string {
   return `<text x="30" y="${y}" text-anchor="middle" font-size="${size}" fill="${INK}" ${DELA}>${text}</text>`;
 }
 
-function caption(text: string, y = 67.5, size = 3.4): string {
+export function caption(text: string, y = 67.5, size = 3.4): string {
   return `<text x="30" y="${y}" text-anchor="middle" font-size="${size}" fill="#3a3340" ${ZEN}>${text}</text>`;
 }
 
@@ -55,7 +55,7 @@ function cornerNumber(number: number | null): string {
   return `<text x="5" y="21" font-size="18" fill="${INK}" ${DELA}>${number}</text>`;
 }
 
-function hiddenArt(): string {
+export function hiddenArt(): string {
   const stripes = Array.from({ length: 12 }, (_, i) => {
     const x = -60 + i * 12;
     return `<path d="M${x} 78 L${x + 60} 0 L${x + 66} 0 L${x + 6} 78 Z" fill="#3a3344"/>`;
@@ -93,7 +93,7 @@ function plainArt(number: number | null): string {
 }
 
 /** キットの看守うさぎ(viewBox 0 0 200 240)を指定の枠に置く。 */
-function guardRabbit(x: number, y: number, width: number): string {
+export function guardRabbit(x: number, y: number, width: number): string {
   const height = (width * 240) / 200;
   return guardRabbitSvg.replace('<svg ', `<svg x="${x}" y="${y}" width="${width}" height="${height}" `);
 }

@@ -1,0 +1,394 @@
+/**
+ * ver7(インカの黄金風)のゲーム画面。サーバーから届く本人視点のビュー(`v7:view`)だけで描く。
+ * - round_active: 各席に囚人番号・刑期・手錠・OKの目・手札。自分の手札は裏のまま、どこからでもクリックでめくる。
+ * - dice / round_end: ジャッジのオーバーレイ(そのラウンドの減刑・アウト・ダイス)。手錠が付いている人は鍵を買って振る。
+ *   全員が振り終わると「読んだ」の確認欄が出る(ver6と同じ作法)。
+ * - game_end: 結果発表と「次のゲームへ」。
+ */
+
+import type { V7Card } from '../../shared/v7/engine.js';
+import type { V7PlayerView, V7View } from '../../shared/v7/view.js';
+import { v7CardArtSvg } from './v7CardArt.js';
+import { buildReadyPanel } from './readyPanel.js';
+
+export interface V7Callbacks {
+  readonly onFlip: (index: number) => void;
+  readonly onStop: () => void;
+  readonly onBuyKey: (face: number) => void;
+  readonly onRoll: () => void;
+  readonly onRead: () => void;
+  readonly onNextGameReady: () => void;
+  readonly onSend: (text: string) => void;
+}
+
+export interface V7Context {
+  readonly names: ReadonlyMap<string, string>;
+  readonly disconnectedIds: ReadonlySet<string>;
+}
+
+const MEEPLE_SVG =
+  '<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">' +
+  '<path d="M20 5c-4 0-6.5 3-6.5 6.5 0 2 .9 3.8 2 5-5 1.8-7.8 5.8-8.7 11-.6 3.3 1.7 6.5 5 6.5h16.4c3.3 0 5.6-3.2 5-6.5-.9-5.2-3.7-9.2-8.7-11 1.1-1.2 2-3 2-5C26.5 8 24 5 20 5z" fill="currentColor"/>' +
+  '</svg>';
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (className !== '') e.className = className;
+  if (text !== '') e.textContent = text;
+  return e;
+}
+
+function who(view: V7View, ctx: V7Context, playerId: string): string {
+  return playerId === view.viewerPlayerId ? 'あなた' : (ctx.names.get(playerId) ?? '(不明なプレイヤー)');
+}
+
+function statusText(view: V7View, p: V7PlayerView): string {
+  switch (p.status) {
+    case 'out':
+      return `💥アウト(減刑0)`;
+    case 'stopped':
+      return `✋やめた(減刑${p.pending}年)`;
+    case 'timeout':
+      return `⌛時間切れ(減刑${p.pending}年)`;
+    case 'playing':
+      return `仮の減刑 ${p.pending}年 / アウト ${p.outs}/${view.outsToBust}${p.forcedFlip ? ' 👮看守!次の1枚を必ずめくる' : ''}`;
+  }
+}
+
+function cuffText(p: V7PlayerView): string {
+  return p.cuffed ? `🔒手錠 OKの目: ${p.okFaces.join('・')}` : '🔓手錠が外れた';
+}
+
+function cardEl(card: V7Card | null, opts: { mini?: boolean; flipped?: boolean; clickable?: boolean; order?: number } = {}): HTMLElement {
+  const e = el('div', `hand-card v7-card${opts.mini === true ? ' hand-card--mini' : ''}${opts.flipped === true ? ' v7-card--flipped' : ''}${opts.clickable === true ? ' v7-card--clickable' : ''}`);
+  e.innerHTML = v7CardArtSvg(card);
+  if (opts.order !== undefined) {
+    const badge = el('span', 'v7-card-order', String(opts.order));
+    e.appendChild(badge);
+  }
+  return e;
+}
+
+/** 各席の手札。右から何番目かのラベル付き(チャットで位置を指せるように)。 */
+function renderCards(view: V7View, p: V7PlayerView, callbacks: V7Callbacks): HTMLElement {
+  const row = el('div', 'v7-cards');
+  const isSelf = p.playerId === view.viewerPlayerId;
+  const canFlip = isSelf && view.phase === 'round_active' && p.status === 'playing';
+  const n = p.cards.length;
+  p.cards.forEach((c, i) => {
+    const wrap = el('div', 'v7-card-slot');
+    const order = p.flipOrder.indexOf(i);
+    const card = c.hidden ? null : c.card;
+    const flipped = !c.hidden && c.flipped;
+    const e = cardEl(card, { flipped, clickable: canFlip && c.hidden, ...(order >= 0 ? { order: order + 1 } : {}) });
+    if (canFlip && c.hidden) {
+      e.title = 'このカードをめくる';
+      e.addEventListener('click', () => callbacks.onFlip(i));
+    }
+    wrap.appendChild(e);
+    wrap.appendChild(el('div', 'v7-card-pos', `右${n - i}`));
+    row.appendChild(wrap);
+  });
+  return row;
+}
+
+function renderSeat(view: V7View, ctx: V7Context, p: V7PlayerView, callbacks: V7Callbacks): HTMLElement {
+  const isSelf = p.playerId === view.viewerPlayerId;
+  const seat = el('div', `panel v7-seat${isSelf ? ' v7-seat--you' : ''}`);
+  const head = el('div', 'v7-seat-head');
+  const meeple = el('span', 'v7-meeple');
+  meeple.dataset.meepleFor = p.playerId;
+  meeple.innerHTML = MEEPLE_SVG;
+  head.appendChild(meeple);
+  head.appendChild(el('span', `v7-seat-name${isSelf ? ' you' : ''}`, `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}${ctx.disconnectedIds.has(p.playerId) ? '(切断中)' : ''}`));
+  head.appendChild(el('span', 'v7-sentence', `刑期 ${p.sentence}年`));
+  seat.appendChild(head);
+  seat.appendChild(el('div', 'v7-seat-line', cuffText(p)));
+  seat.appendChild(el('div', 'v7-seat-line', statusText(view, p)));
+  const comp = p.composition;
+  seat.appendChild(el('div', 'v7-seat-line v7-seat-comp', `手札: 減刑${comp.reliefYears.join('・')}年 / アウト${comp.outs}枚 / 看守${comp.guards}枚`));
+  seat.appendChild(renderCards(view, p, callbacks));
+  return seat;
+}
+
+/** OKの目を買うボタン(1〜12)。手錠が付いていて、まだ振っていない間だけ押せる。 */
+function renderKeyShop(view: V7View, me: V7PlayerView, callbacks: V7Callbacks): HTMLElement {
+  const box = el('div', 'v7-keys');
+  box.appendChild(el('div', 'chat-form-label', `OKの目を買う(1つ刑期+${view.keyCost}年)`));
+  const row = el('div', 'chat-count-row');
+  for (let f = 1; f <= view.dieFaces; f++) {
+    const owned = me.okFaces.includes(f);
+    const b = el('button', `chat-chip${owned ? ' chat-chip--active' : ''}`, String(f));
+    b.disabled = owned || !me.cuffed || me.rolled || view.phase === 'game_end';
+    b.addEventListener('click', () => callbacks.onBuyKey(f));
+    row.appendChild(b);
+  }
+  box.appendChild(row);
+  return box;
+}
+
+function renderControls(view: V7View, me: V7PlayerView, callbacks: V7Callbacks): HTMLElement {
+  const panel = el('div', 'panel flip-controls');
+  let line: string;
+  if (me.status === 'playing') {
+    line = me.forcedFlip
+      ? '👮 看守!どれか1枚を必ずめくってください(減刑なら+1年)'
+      : '自分の手札のどれか1枚をクリックしてめくるか、ここでやめてください';
+  } else {
+    line = `${statusText(view, me)}。他のプレイヤーを待っています…`;
+  }
+  panel.appendChild(el('div', '', line));
+  const stop = el('button', 'secondary', `やめる(減刑${me.pending}年で確定)`);
+  stop.disabled = me.status !== 'playing' || me.forcedFlip;
+  stop.addEventListener('click', () => callbacks.onStop());
+  panel.appendChild(stop);
+  if (me.cuffed) panel.appendChild(renderKeyShop(view, me, callbacks));
+  return panel;
+}
+
+// ---------------------------------------------------------------------------
+// チャット(位置を指せる定型文)
+// ---------------------------------------------------------------------------
+
+let chatTarget: string | null = null;
+let chatPos: number | null = null;
+let chatKind: '減刑' | 'アウト' = '減刑';
+
+function renderChat(view: V7View, ctx: V7Context, callbacks: V7Callbacks, rerender: () => void): HTMLElement {
+  const panel = el('div', 'panel chat-panel');
+  const others = view.players.filter((p) => p.playerId !== view.viewerPlayerId);
+  if (chatTarget !== null && !others.some((p) => p.playerId === chatTarget)) chatTarget = null;
+  panel.appendChild(el('div', 'chat-form-label', '誰へ伝える?(嘘でもいい)'));
+  const targets = el('div', 'chat-target-row');
+  for (const p of others) {
+    const b = el('button', `chat-chip${chatTarget === p.playerId ? ' chat-chip--active' : ''}`, `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}`);
+    b.addEventListener('click', () => {
+      chatTarget = p.playerId;
+      rerender();
+    });
+    targets.appendChild(b);
+  }
+  panel.appendChild(targets);
+  const target = others.find((p) => p.playerId === chatTarget);
+  const count = target?.cards.length ?? Math.max(0, ...others.map((p) => p.cards.length));
+  if (chatPos !== null && chatPos > count) chatPos = null;
+  panel.appendChild(el('div', 'chat-form-label', '右から何番目?'));
+  const posRow = el('div', 'chat-count-row');
+  for (let k = 1; k <= count; k++) {
+    const b = el('button', `chat-chip${chatPos === k ? ' chat-chip--active' : ''}`, String(k));
+    b.addEventListener('click', () => {
+      chatPos = k;
+      rerender();
+    });
+    posRow.appendChild(b);
+  }
+  panel.appendChild(posRow);
+  const kindRow = el('div', 'chat-count-row');
+  for (const k of ['減刑', 'アウト'] as const) {
+    const b = el('button', `chat-chip${chatKind === k ? ' chat-chip--active' : ''}`, k);
+    b.addEventListener('click', () => {
+      chatKind = k;
+      rerender();
+    });
+    kindRow.appendChild(b);
+  }
+  panel.appendChild(kindRow);
+  const send = el('button', '', 'この内容で伝える');
+  send.disabled = target === undefined || chatPos === null;
+  send.addEventListener('click', () => {
+    if (target === undefined || chatPos === null) return;
+    callbacks.onSend(`囚人${target.prisonerNumber}番!右から${chatPos}番目は${chatKind}だぞ…!`);
+    chatTarget = null;
+    chatPos = null;
+    rerender();
+  });
+  panel.appendChild(send);
+  return panel;
+}
+
+// ---------------------------------------------------------------------------
+// ジャッジ(dice / round_end)
+// ---------------------------------------------------------------------------
+
+let overlay: HTMLElement | null = null;
+
+function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
+  const summary = view.phase === 'dice' || view.phase === 'round_end' ? view.lastRoundSummary : null;
+  if (summary === null) {
+    overlay?.remove();
+    overlay = null;
+    return;
+  }
+  const fresh = overlay === null || !overlay.isConnected;
+  if (fresh) {
+    overlay?.remove();
+    overlay = el('div', 'judge-overlay');
+    overlay.appendChild(el('div', 'judge-backdrop'));
+    overlay.appendChild(el('div', 'judge-modal'));
+    document.body.appendChild(overlay);
+  }
+  const modal = overlay!.querySelector('.judge-modal') as HTMLElement;
+  const scroll = modal.scrollTop;
+  modal.innerHTML = '';
+
+  const titleEl = el('div', 'judge-title', summary.roundNo >= view.totalRounds ? '最終ジャッジ!' : `ラウンド${summary.roundNo} ジャッジ!`);
+  if (!fresh) titleEl.style.animation = 'none';
+  if (!fresh) titleEl.style.opacity = '1';
+  modal.appendChild(titleEl);
+
+  const list = el('div', 'judge-hands');
+  for (const row of summary.players) {
+    const p = view.players.find((x) => x.playerId === row.playerId);
+    if (p === undefined) continue;
+    const box = el('div', 'judge-player-hand');
+    const result =
+      row.status === 'out' ? `💥アウト${row.outs}枚 → 減刑0` : `減刑${row.relief}年(アウト${row.outs}枚)${row.status === 'timeout' ? ' ⌛時間切れ' : ''}`;
+    box.appendChild(el('div', 'judge-player-name', `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}: ${result} 刑期 ${row.sentenceBefore} → ${row.sentenceAfter}年`));
+    const cards = el('div', 'judge-cards');
+    row.hand.forEach((c, i) => {
+      const order = row.flipOrder.indexOf(i);
+      cards.appendChild(cardEl(c, { mini: true, flipped: order < 0, ...(order >= 0 ? { order: order + 1 } : {}) }));
+    });
+    box.appendChild(cards);
+    const dice = p.cuffed
+      ? `🔒 OKの目 ${p.okFaces.join('・')}${row.roll !== null ? ` 🎲${row.roll} はずれ` : view.phase === 'dice' ? ' 🎲まだ振っていません' : ''}`
+      : row.unlocked
+        ? `🎲${row.roll} → 🔓手錠が外れた!`
+        : '🔓手錠は外れています';
+    box.appendChild(el('div', 'v7-dice-line', dice));
+    list.appendChild(box);
+  }
+  modal.appendChild(list);
+
+  if (summary.releasedIds.length > 0) {
+    modal.appendChild(el('div', 'judge-announcement v7-release', `🎉 釈放!${summary.releasedIds.map((id) => who(view, ctx, id)).join('・')}が刑期0年で手錠も外れていたので優勝!`));
+  }
+
+  const me = view.players.find((p) => p.playerId === view.viewerPlayerId);
+  if (view.phase === 'dice') {
+    const panel = el('div', 'v7-dice-panel');
+    if (me !== undefined && me.cuffed && !me.rolled) {
+      panel.appendChild(renderKeyShop(view, me, callbacks));
+      const roll = el('button', '', `🎲 12面ダイスを振る(OKの目: ${me.okFaces.join('・')})`);
+      roll.addEventListener('click', () => callbacks.onRoll());
+      panel.appendChild(roll);
+    } else {
+      const waiting = view.players.filter((p) => p.cuffed && !p.rolled).map((p) => who(view, ctx, p.playerId));
+      panel.appendChild(el('div', '', `ダイスを振るのを待っています…(${waiting.join('・')})`));
+    }
+    modal.appendChild(panel);
+  } else {
+    const ended = view.winnerIds !== null || view.roundNo >= view.totalRounds;
+    const ready = buildReadyPanel({
+      playerIds: view.players.map((p) => p.playerId),
+      readyIds: view.roundResultReadyIds,
+      disconnectedIds: ctx.disconnectedIds,
+      selfPlayerId: view.viewerPlayerId,
+      names: ctx.names,
+      buttonLabel: ended ? '読んだ(結果発表へ)' : '読んだ(次のラウンドへ)',
+      whenAllReady: ended ? '結果発表に進みます' : `ラウンド${view.roundNo + 1}に進みます`,
+      onReady: callbacks.onRead,
+    });
+    ready.style.animation = 'none';
+    ready.style.opacity = '1';
+    modal.appendChild(ready);
+  }
+  modal.scrollTop = scroll;
+}
+
+// ---------------------------------------------------------------------------
+// 結果発表
+// ---------------------------------------------------------------------------
+
+function renderGameEnd(container: HTMLElement, view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
+  const winners = view.winnerIds ?? [];
+  const root = el('div', 'game-end panel');
+  root.appendChild(el('div', 'game-end-intro', '判決の時…'));
+  const rows = [...view.players].sort((a, b) => {
+    const wa = winners.includes(a.playerId) ? 0 : 1;
+    const wb = winners.includes(b.playerId) ? 0 : 1;
+    return wa - wb || Number(a.cuffed) - Number(b.cuffed) || a.sentence - b.sentence;
+  });
+  const list = el('div', 'standings');
+  for (const p of rows) {
+    const isWinner = winners.includes(p.playerId);
+    const row = el('div', `standing-row${isWinner ? ' standing-row--winner' : ''}${p.playerId === view.viewerPlayerId ? ' standing-row--you' : ''}`);
+    row.style.animation = 'none';
+    row.style.opacity = '1';
+    row.style.transform = 'none';
+    row.appendChild(el('span', 'standing-rank', isWinner ? '🏆 釈放' : p.cuffed ? '🔒' : '🔓'));
+    row.appendChild(el('span', 'standing-name', `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}`));
+    row.appendChild(el('span', 'standing-sentence', `刑期${p.sentence}年 ${p.cuffed ? '手錠あり' : '手錠なし'}(鍵${p.keysBought}個)`));
+    list.appendChild(row);
+  }
+  root.appendChild(list);
+  const msg = el(
+    'div',
+    'game-end-final-message',
+    winners.includes(view.viewerPlayerId) ? '🎉 釈放!あなたの勝利です!' : `残念、まだ娑婆には出られないようです…(勝者: ${winners.map((id) => who(view, ctx, id)).join(', ')})`,
+  );
+  msg.style.animation = 'none';
+  msg.style.opacity = '1';
+  root.appendChild(msg);
+  root.appendChild(el('div', 'lobby-note', '手錠が外れている人の中で刑期が一番少ない人の勝ち(誰も外せなかったら全員の中で一番少ない人)'));
+  const ready = buildReadyPanel({
+    playerIds: view.players.map((p) => p.playerId),
+    readyIds: view.nextGameReadyIds,
+    disconnectedIds: ctx.disconnectedIds,
+    selfPlayerId: view.viewerPlayerId,
+    names: ctx.names,
+    buttonLabel: '次のゲームへ',
+    whenAllReady: '同じメンバーで次のゲームが始まります',
+    onReady: callbacks.onNextGameReady,
+  });
+  ready.style.animation = 'none';
+  ready.style.opacity = '1';
+  root.appendChild(ready);
+  container.appendChild(root);
+}
+
+export function renderV7GameView(container: HTMLElement, view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
+  const rerender = (): void => renderV7GameView(container, view, ctx, callbacks);
+  container.innerHTML = '';
+  container.appendChild(el('h1', '', '🔒 GOTOJAIL!(刑務所に行け!) ver7'));
+
+  syncJudge(view, ctx, callbacks);
+
+  if (view.phase === 'game_end') {
+    renderGameEnd(container, view, ctx, callbacks);
+    return;
+  }
+
+  const header = el('div', 'panel game-header');
+  header.appendChild(el('div', '', `ラウンド ${view.roundNo} / ${view.totalRounds}`));
+  header.appendChild(
+    el('div', 'multiplier-label', `手札のどこからでも1枚ずつめくる。アウト${view.outsToBust}枚でそのラウンドの減刑は0。看守の次は必ずめくって減刑+1年。`),
+  );
+  if (view.roundEndsAt !== null) {
+    const sec = Math.max(0, Math.ceil((view.roundEndsAt - Date.now()) / 1000));
+    header.appendChild(el('div', '', `残り時間: ${sec}秒`));
+  } else {
+    header.appendChild(el('div', '', `⏸ ジャッジとダイスの間は砂時計が止まっています(次のラウンドは残り${view.roundTimerSeconds}秒から)`));
+  }
+  if (view.players.length < 3) {
+    header.appendChild(el('div', 'lobby-note', '2人はおまけルールです(正式は3〜6人)'));
+  }
+  container.appendChild(header);
+
+  const me = view.players.find((p) => p.playerId === view.viewerPlayerId);
+  if (me !== undefined && view.phase === 'round_active') {
+    container.appendChild(renderControls(view, me, callbacks));
+  }
+  container.appendChild(renderChat(view, ctx, callbacks, rerender));
+
+  const seats = el('div', 'v7-seats');
+  const order = me === undefined ? view.players : [me, ...view.players.filter((p) => p !== me)];
+  for (const p of order) seats.appendChild(renderSeat(view, ctx, p, callbacks));
+  container.appendChild(seats);
+}
+
+/** ver7の画面を離れるとき(ver6のゲームやロビーに戻ったとき)にオーバーレイを消す。 */
+export function clearV7Overlay(): void {
+  overlay?.remove();
+  overlay = null;
+}

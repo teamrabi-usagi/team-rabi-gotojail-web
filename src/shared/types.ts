@@ -49,6 +49,13 @@ export type NeighborDirection = 'left' | 'right';
 
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
 
+/** 遊ぶルールの版。ロビーでホストが選ぶ。 */
+export type RulesVersion = 6 | 7;
+
+export function isRulesVersion(value: unknown): value is RulesVersion {
+  return value === 6 || value === 7;
+}
+
 /** 全員へ配ってよいプレイヤー情報。reconnectToken は絶対に含めない。 */
 export interface PublicPlayer {
   readonly id: string;
@@ -66,6 +73,7 @@ export interface PublicRoomState {
   readonly players: readonly PublicPlayer[];
   readonly minPlayers: number;
   readonly maxPlayers: number;
+  readonly rulesVersion: RulesVersion;
 }
 
 /** 参加/再接続に成功した本人だけに送る情報（他プレイヤーへbroadcastしない）。 */
@@ -81,6 +89,7 @@ import type { PublicGameState } from './game/publicState.js';
 import type { HandsView } from './game/handsView.js';
 import type { RoundResolvedSummary } from './game/state.js';
 import type { CpuLevel } from './cpu/cpuPlayer.js';
+import type { V7View } from './v7/view.js';
 
 export interface ChatMessage {
   readonly id: string;
@@ -117,6 +126,16 @@ export interface ClientToServerEvents {
   'game:roundResult:read': () => void;
   /** 結果発表中のみ。接続中の全員が押すと、同じメンバーで次のゲームが始まる。 */
   'game:nextGame:ready': () => void;
+  /** hostのみ・lobby中のみ。遊ぶルールの版(ver6 / ver7)を選ぶ。 */
+  'room:setRules': (payload: { version: RulesVersion }) => void;
+  /** ver7: 自分の手札のindex番目をめくる。 */
+  'v7:flip': (payload: { index: number }) => void;
+  /** ver7: やめる。 */
+  'v7:stop': () => void;
+  /** ver7: OKの目を1つ買う(刑期+2年)。 */
+  'v7:buyKey': (payload: { face: number }) => void;
+  /** ver7: 12面ダイスを振る。 */
+  'v7:roll': () => void;
 }
 
 export interface GuardEventTriggeredPayload {
@@ -157,4 +176,6 @@ export interface ServerToClientEvents {
   /** ルーム全員へ。対象者が回答し、ラウンドが再開したことの公開イベント。 */
   'game:guardEvent:resolved': (payload: GuardEventResolvedPayload) => void;
   'chat:message': (payload: ChatMessage) => void;
+  /** ver7: 本人のsocketへの個別emit限定(本人の未めくり札だけ隠したビュー)。 */
+  'v7:view': (payload: V7View) => void;
 }

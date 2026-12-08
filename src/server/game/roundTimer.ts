@@ -13,6 +13,8 @@ import type { RoomRepository } from '../persistence/roomRepository.js';
 import { buildRoomSnapshot } from '../persistence/roomSnapshot.js';
 import { toPublicGameState } from '../../shared/game/publicState.js';
 import { toHandsView } from '../../shared/game/handsView.js';
+import { finishRoundIfReadyV7 } from '../../shared/v7/engine.js';
+import { toV7View } from '../../shared/v7/view.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
 
@@ -29,6 +31,21 @@ export function startRoundTimerWatcher(
   const interval = setInterval(() => {
     for (const code of gameManager.activeGameCodes()) {
       const room = store.getRoom(code);
+      const v7 = gameManager.getV7Game(code);
+      if (room !== undefined && v7 !== undefined) {
+        // ver7: 時間切れの人は、その時点の仮の減刑で確定する。
+        if (v7.phase === 'round_active' && v7.roundEndsAt !== null && Date.now() >= v7.roundEndsAt && finishRoundIfReadyV7(v7, Date.now(), true)) {
+          repository.save(room.code, buildRoomSnapshot(room, null, Date.now(), v7)).catch((err: unknown) => {
+            console.error(`[persistence] failed to save room ${room.code}:`, err);
+          });
+          for (const player of room.players) {
+            if (player.socketId !== null) {
+              io.to(player.socketId).emit('v7:view', toV7View(v7, player.id));
+            }
+          }
+        }
+        continue;
+      }
       const state = gameManager.getGame(code);
       if (room === undefined || state === undefined) {
         continue;

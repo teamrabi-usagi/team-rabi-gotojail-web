@@ -12,7 +12,7 @@
  */
 
 import { randomUUID, randomBytes } from 'node:crypto';
-import type { PublicRoomState, RoomStatus } from '../../shared/types.js';
+import type { PublicRoomState, RoomStatus, RulesVersion } from '../../shared/types.js';
 import { CPU_LEVEL_LABELS, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import { hashReconnectToken } from './reconnectToken.js';
 
@@ -50,6 +50,8 @@ export interface Room {
   players: RoomPlayer[];
   /** 全員が切断された時刻。誰かが接続中の間は null。 */
   emptySince: number | null;
+  /** 遊ぶルールの版(ロビーでホストが選ぶ。既定はver6)。 */
+  rulesVersion: RulesVersion;
 }
 
 export type StoreResult<T> =
@@ -107,7 +109,7 @@ export class RoomStore {
     }
 
     const { player, rawToken } = this.createPlayer(name.value, true);
-    const room: Room = { code, status: 'lobby', players: [player], emptySince: null };
+    const room: Room = { code, status: 'lobby', players: [player], emptySince: null, rulesVersion: 6 };
     this.rooms.set(code, room);
 
     return { ok: true, value: { room, player, rawReconnectToken: rawToken } };
@@ -254,6 +256,16 @@ export class RoomStore {
     return { ok: true, value: player };
   }
 
+  /** hostのみ・lobby中のみ。遊ぶルールの版を選ぶ。 */
+  setRulesVersion(room: Room, requestingPlayerId: string, version: RulesVersion): StoreResult<null> {
+    const check = this.checkHostInLobby(room, requestingPlayerId);
+    if (!check.ok) {
+      return check;
+    }
+    room.rulesVersion = version;
+    return { ok: true, value: null };
+  }
+
   /** hostのみ・lobby中のみ。CPUを外す。 */
   removeCpu(room: Room, requestingPlayerId: string, cpuPlayerId: unknown): StoreResult<null> {
     const check = this.checkHostInLobby(room, requestingPlayerId);
@@ -318,6 +330,7 @@ export class RoomStore {
       })),
       minPlayers: MIN_PLAYERS,
       maxPlayers: MAX_PLAYERS,
+      rulesVersion: room.rulesVersion,
     };
   }
 

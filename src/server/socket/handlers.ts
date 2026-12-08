@@ -18,7 +18,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { Server, Socket } from 'socket.io';
-import type { ClientToServerEvents, ServerToClientEvents } from '../../shared/types.js';
+import { isRulesVersion, type ClientToServerEvents, type ServerToClientEvents } from '../../shared/types.js';
 import { normalizeCode, type Room, type RoomPlayer, type RoomStore, type StoreResult } from '../rooms/roomStore.js';
 import type { RoomRepository } from '../persistence/roomRepository.js';
 import { buildRoomSnapshot, hydrateRoomFromSnapshot, isSnapshotExpired } from '../persistence/roomSnapshot.js';
@@ -27,6 +27,7 @@ import type { ResolvedGuardEvent } from '../../shared/game/engine.js';
 import { isCpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import { toPublicGameState } from '../../shared/game/publicState.js';
 import { toHandsView } from '../../shared/game/handsView.js';
+import { toV7View } from '../../shared/v7/view.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -73,6 +74,10 @@ export function registerSocketHandlers(
     if (snapshot.game !== null && !gameManager.hydrateGame(code, snapshot.game)) {
       room.status = 'lobby';
     }
+    const v7Game = snapshot.v7Game ?? null;
+    if (v7Game !== null && !gameManager.hydrateV7Game(code, v7Game)) {
+      room.status = 'lobby';
+    }
     store.hydrateRoom(room);
   }
 
@@ -80,7 +85,7 @@ export function registerSocketHandlers(
   async function persist(room: Room): Promise<boolean> {
     try {
       const game = gameManager.getGame(room.code) ?? null;
-      await repository.save(room.code, buildRoomSnapshot(room, game, Date.now()));
+      await repository.save(room.code, buildRoomSnapshot(room, game, Date.now(), gameManager.getV7Game(room.code) ?? null));
       return true;
     } catch (err) {
       console.error(`[persistence] failed to save room ${room.code}:`, err);
@@ -136,6 +141,48 @@ export function registerSocketHandlers(
       }
       await broadcastRoomState(io, store, persist, binding.room);
     });
+
+    socket.on('room:setRules', async (payload) => {
+      const binding = store.getBySocket(socket.id);
+      if (binding === null) {
+        socket.emit('room:error', NOT_IN_ROOM_ERROR);
+        return;
+      }
+      const version = payload?.version;
+      if (!isRulesVersion(version)) {
+        socket.emit('room:error', { code: 'INVALID_RULES', message: 'ルールの版が不正です' });
+        return;
+      }
+      const result = store.setRulesVersion(binding.room, binding.player.id, version);
+      if (!result.ok) {
+        socket.emit('room:error', { code: result.code, message: result.message });
+        return;
+      }
+      await broadcastRoomState(io, store, persist, binding.room);
+    });
+
+    // ver7: どの操作も「GameManagerで状態を変える → 保存 → 各自のビューを配り直す」だけ。
+    const onV7 = (run: (room: Room, playerId: string) => StoreResult<unknown>) => async () => {
+      const binding = store.getBySocket(socket.id);
+      if (binding === null) {
+        socket.emit('game:error', NOT_IN_ROOM_ERROR);
+        return;
+      }
+      const result = run(binding.room, binding.player.id);
+      if (!result.ok) {
+        socket.emit('game:error', { code: result.code, message: result.message });
+        return;
+      }
+      if (!(await persist(binding.room))) {
+        socket.emit('game:error', PERSISTENCE_FAILED_ERROR);
+        return;
+      }
+      broadcastHandsView(io, store, gameManager, binding.room);
+    };
+    socket.on('v7:flip', (payload) => void onV7((room, id) => gameManager.flipCardV7(room, id, Number(payload?.index)))());
+    socket.on('v7:stop', () => void onV7((room, id) => gameManager.stopV7(room, id))());
+    socket.on('v7:buyKey', (payload) => void onV7((room, id) => gameManager.buyKeyV7(room, id, Number(payload?.face)))());
+    socket.on('v7:roll', () => void onV7((room, id) => gameManager.rollDieV7(room, id))());
 
     socket.on('room:removeCpu', async (payload) => {
       const binding = store.getBySocket(socket.id);
@@ -500,6 +547,16 @@ export function broadcastGameStateRaw(io: AppServer, store: RoomStore, gameManag
  */
 export function broadcastHandsView(io: AppServer, store: RoomStore, gameManager: GameManager, room: Room): void {
   if (store.getRoom(room.code) === undefined) {
+    return;
+  }
+
+  const v7 = gameManager.getV7Game(room.code);
+  if (v7 !== undefined) {
+    for (const player of room.players) {
+      if (player.socketId !== null) {
+        io.to(player.socketId).emit('v7:view', toV7View(v7, player.id));
+      }
+    }
     return;
   }
 

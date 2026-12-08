@@ -2,7 +2,7 @@
  * ロビー画面の描画(接続・ルーム作成/参加/退出)。Phase 1の範囲。
  */
 
-import { OFFICIAL_MIN_PLAYERS, type PublicRoomState } from '../../shared/types.js';
+import { OFFICIAL_MIN_PLAYERS, type PublicRoomState, type RulesVersion } from '../../shared/types.js';
 import { CPU_LEVELS, CPU_LEVEL_LABELS, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 
 export interface LobbyFormCallbacks {
@@ -81,11 +81,22 @@ export function renderReconnecting(container: HTMLElement): void {
   container.appendChild(panel);
 }
 
+const RULES_LABELS: Readonly<Record<RulesVersion, string>> = {
+  6: 'ver6(ボムとチャンス)',
+  7: 'ver7(インカの黄金風)',
+};
+
+const RULES_NOTES: Readonly<Record<RulesVersion, string>> = {
+  6: '刑期トークンを受け取らないように、ボムを避けてセーフをめくる。4ラウンドで刑期が一番少ない人の勝ち。',
+  7: '刑期40年から。手札のどこからでもめくって減刑を積み、アウト3枚で0。ラウンドの後は12面ダイスで手錠外し。手錠を外して刑期が一番少ない人の勝ち。',
+};
+
 export interface WaitingRoomCallbacks {
   readonly onLeave: () => void;
   readonly onStart: () => void;
   readonly onAddCpu: (level: CpuLevel) => void;
   readonly onRemoveCpu: (playerId: string) => void;
+  readonly onSetRules: (version: RulesVersion) => void;
 }
 
 export function renderWaitingRoom(
@@ -156,13 +167,39 @@ export function renderWaitingRoom(
   if (room.players.length > 0 && room.players.length < OFFICIAL_MIN_PLAYERS) {
     const note = document.createElement('div');
     note.className = 'lobby-note';
-    note.textContent = `正式な人数は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人です。2人で始めると「おまけルール」(看守イベントなし)になります。`;
+    note.textContent =
+      room.rulesVersion === 7
+        ? `正式な人数は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人です。2人でも遊べます(おまけ)。`
+        : `正式な人数は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人です。2人で始めると「おまけルール」(看守イベントなし)になります。`;
     panel.appendChild(note);
   }
 
   container.appendChild(panel);
 
   const self = room.players.find((p) => p.id === selfPlayerId);
+
+  const rulesPanel = document.createElement('div');
+  rulesPanel.className = 'panel rules-select';
+  const rulesLabel = document.createElement('div');
+  rulesLabel.textContent = self?.isHost === true ? 'ルールを選ぶ:' : `ルール: ${RULES_LABELS[room.rulesVersion]}(ホストが選びます)`;
+  rulesPanel.appendChild(rulesLabel);
+  if (self?.isHost === true) {
+    const row = document.createElement('div');
+    row.className = 'chat-count-row';
+    for (const version of [6, 7] as const) {
+      const btn = document.createElement('button');
+      btn.className = `chat-chip${room.rulesVersion === version ? ' chat-chip--active' : ''}`;
+      btn.textContent = RULES_LABELS[version];
+      btn.addEventListener('click', () => callbacks.onSetRules(version));
+      row.appendChild(btn);
+    }
+    rulesPanel.appendChild(row);
+  }
+  const rulesNote = document.createElement('div');
+  rulesNote.className = 'lobby-note';
+  rulesNote.textContent = RULES_NOTES[room.rulesVersion];
+  rulesPanel.appendChild(rulesNote);
+  container.appendChild(rulesPanel);
   if (self?.isHost === true) {
     if (room.players.length < room.maxPlayers) {
       const cpuRow = document.createElement('div');

@@ -8,9 +8,10 @@
  * Room側のsnapshotに含めず、復元時に必ず`null`で初期化する。
  */
 
-import type { RoomStatus } from '../../shared/types.js';
+import { isRulesVersion, type RoomStatus, type RulesVersion } from '../../shared/types.js';
 import { isCpuLevel, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import type { GameState } from '../../shared/game/state.js';
+import type { GameStateV7 } from '../../shared/v7/engine.js';
 import type { Room, RoomPlayer } from '../rooms/roomStore.js';
 
 export interface PersistedRoomPlayer {
@@ -28,26 +29,37 @@ export interface PersistedRoom {
   readonly status: RoomStatus;
   readonly players: readonly PersistedRoomPlayer[];
   readonly emptySince: number | null;
+  /** ルールの版を選べるようにする前に保存されたsnapshotには無い(=ver6)。 */
+  readonly rulesVersion?: RulesVersion;
 }
 
 export interface RoomSnapshot {
   readonly room: PersistedRoom;
   /** ゲーム未開始(lobby中)ならnull。 */
   readonly game: GameState | null;
+  /** ver7のゲーム(ver6のゲームならnull。ver7を入れる前のsnapshotには無い)。 */
+  readonly v7Game?: GameStateV7 | null;
   /** このsnapshotを保存した時刻(epoch ms)。TTL判定に使う。 */
   readonly updatedAt: number;
 }
 
 /** 現在のRoom(+あればGameState)から、永続化してよい形のsnapshotを作る。`socketId`は意図的に含めない。 */
-export function buildRoomSnapshot(room: Room, game: GameState | null, now: number): RoomSnapshot {
+export function buildRoomSnapshot(
+  room: Pick<Room, 'code' | 'status' | 'players' | 'emptySince'> & { readonly rulesVersion?: RulesVersion },
+  game: GameState | null,
+  now: number,
+  v7Game: GameStateV7 | null = null,
+): RoomSnapshot {
   return {
     room: {
       code: room.code,
       status: room.status,
       players: room.players.map((p) => toPersistedPlayer(p)),
       emptySince: room.emptySince,
+      rulesVersion: room.rulesVersion ?? 6,
     },
     game,
+    v7Game,
     updatedAt: now,
   };
 }
@@ -76,6 +88,7 @@ export function hydrateRoomFromSnapshot(persisted: PersistedRoom): Room {
       cpuLevel: isCpuLevel(p.cpuLevel) ? p.cpuLevel : null,
     })),
     emptySince: persisted.emptySince,
+    rulesVersion: isRulesVersion(persisted.rulesVersion) ? persisted.rulesVersion : 6,
   };
 }
 

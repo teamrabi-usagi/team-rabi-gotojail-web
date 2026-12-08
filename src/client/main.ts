@@ -11,6 +11,8 @@ import { renderLobbyForm, renderReconnecting, renderWaitingRoom } from './ui/lob
 import { renderGameView } from './ui/gameView.js';
 import { showBluffToast } from './ui/bluffToast.js';
 import { syncRoundJudge } from './ui/roundJudge.js';
+import { clearV7Overlay, renderV7GameView } from './ui/v7GameView.js';
+import type { V7View } from '../shared/v7/view.js';
 
 const appRoot = document.getElementById('app');
 if (appRoot === null) {
@@ -23,6 +25,8 @@ let currentRoom: PublicRoomState | null = null;
 let currentGameState: PublicGameState | null = null;
 let currentHandsView: HandsView | null = null;
 let winnerIds: readonly string[] | null = null;
+/** ver7のゲーム中だけnullでない(本人視点のビュー)。 */
+let currentV7View: V7View | null = null;
 
 const roundSummaries: RoundResolvedSummary[] = [];
 
@@ -64,6 +68,7 @@ function showWaitingRoom(): void {
     },
     onAddCpu: (level) => socket.emit('room:addCpu', { level }),
     onRemoveCpu: (playerId) => socket.emit('room:removeCpu', { playerId }),
+    onSetRules: (version) => socket.emit('room:setRules', { version }),
   });
 }
 
@@ -101,10 +106,32 @@ function showGameView(): void {
   });
 }
 
+function showV7View(view: V7View): void {
+  renderV7GameView(
+    app,
+    view,
+    { names: namesMap(), disconnectedIds: disconnectedIds() },
+    {
+      onFlip: (index) => socket.emit('v7:flip', { index }),
+      onStop: () => socket.emit('v7:stop'),
+      onBuyKey: (face) => socket.emit('v7:buyKey', { face }),
+      onRoll: () => socket.emit('v7:roll'),
+      onRead: () => socket.emit('game:roundResult:read'),
+      onNextGameReady: () => socket.emit('game:nextGame:ready'),
+      onSend: (text) => socket.emit('chat:send', { text }),
+    },
+  );
+}
+
 function render(): void {
   if (self === null) {
     return;
   }
+  if (currentV7View !== null) {
+    showV7View(currentV7View);
+    return;
+  }
+  clearV7Overlay();
   if (currentGameState !== null && currentHandsView !== null) {
     showGameView();
   } else {
@@ -146,6 +173,16 @@ socket.on('game:state', (gameState) => {
     roundSummaries.length = 0;
   }
   currentGameState = gameState;
+  currentV7View = null;
+  if (self !== null) {
+    render();
+  }
+});
+
+socket.on('v7:view', (view) => {
+  currentV7View = view;
+  currentGameState = null;
+  currentHandsView = null;
   if (self !== null) {
     render();
   }
@@ -198,7 +235,7 @@ socket.on('session:replaced', (payload) => {
 
 // round_active中、残り時間の表示を1秒ごとに更新するためだけの再描画(通信は発生しない)。
 setInterval(() => {
-  if (self !== null && currentGameState?.phase === 'round_active') {
+  if (self !== null && (currentGameState?.phase === 'round_active' || currentV7View?.phase === 'round_active')) {
     render();
   }
 }, 1000);

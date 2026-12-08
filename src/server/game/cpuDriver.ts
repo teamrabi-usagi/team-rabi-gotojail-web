@@ -16,6 +16,8 @@ import type { GameManager } from './gameManager.js';
 import type { Room, RoomPlayer, RoomStore } from '../rooms/roomStore.js';
 import type { RoomRepository } from '../persistence/roomRepository.js';
 import { buildRoomSnapshot } from '../persistence/roomSnapshot.js';
+import { createV7CpuMemory, decideV7CpuAction, v7CpuActionDelayMs, type V7CpuAction, type V7CpuMemory } from '../../shared/v7/cpu.js';
+import { toV7View } from '../../shared/v7/view.js';
 import { broadcastGameStateRaw, broadcastHandsView, emitGameEndedIfNeeded, emitGuardEventResolved } from '../socket/handlers.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
@@ -28,10 +30,15 @@ interface CpuSlot {
   plan: { readonly type: CpuAction['type']; readonly dueAt: number } | null;
 }
 
+interface V7CpuSlot {
+  readonly memory: V7CpuMemory;
+  plan: { readonly type: V7CpuAction['type']; readonly dueAt: number } | null;
+}
+
 export interface CpuDriverOptions {
   readonly tickMs?: number;
-  /** 行動までの待ち時間。テストでは0にする。 */
-  readonly delayMs?: (action: CpuAction, rng: Rng) => number;
+  /** 行動までの待ち時間。テストでは0にする(ver7のCPUにも同じ関数を使う)。 */
+  readonly delayMs?: (action: CpuAction | V7CpuAction, rng: Rng) => number;
   readonly now?: () => number;
 }
 
@@ -44,7 +51,65 @@ export function startCpuDriver(
   options: CpuDriverOptions = {},
 ): () => void {
   const rng = gameManager.getRng();
-  const delayMs = options.delayMs ?? cpuActionDelayMs;
+  const delayMs = options.delayMs ?? ((action: CpuAction | V7CpuAction, r: Rng) =>
+    action.type === 'buyKey' || action.type === 'roll' || (action.type === 'flip' && 'index' in action)
+      ? v7CpuActionDelayMs(action as V7CpuAction, r)
+      : cpuActionDelayMs(action as CpuAction, r));
+  const v7Slots = new Map<string, V7CpuSlot>();
+
+  /** ver7のCPU1人ぶん: 考え直して、予定時刻が来ていれば実行する。 */
+  const tickV7 = (room: Room, cpu: RoomPlayer): void => {
+    const state = gameManager.getV7Game(room.code);
+    if (state === undefined || cpu.cpuLevel === null || state.players[cpu.id] === undefined) {
+      return;
+    }
+    const key = `${room.code}:${cpu.id}`;
+    let slot = v7Slots.get(key);
+    if (slot === undefined) {
+      slot = { memory: createV7CpuMemory(), plan: null };
+      v7Slots.set(key, slot);
+    }
+    const action = decideV7CpuAction({ playerId: cpu.id, level: cpu.cpuLevel, view: toV7View(state, cpu.id), memory: slot.memory, rng });
+    if (action === null) {
+      slot.plan = null;
+      return;
+    }
+    if (slot.plan === null || slot.plan.type !== action.type) {
+      slot.plan = { type: action.type, dueAt: now() + delayMs(action, rng) };
+    }
+    if (now() < slot.plan.dueAt) {
+      return;
+    }
+    slot.plan = null;
+    let ok = false;
+    switch (action.type) {
+      case 'flip':
+        ok = gameManager.flipCardV7(room, cpu.id, action.index).ok;
+        break;
+      case 'stop':
+        ok = gameManager.stopV7(room, cpu.id).ok;
+        break;
+      case 'buyKey':
+        ok = gameManager.buyKeyV7(room, cpu.id, action.face).ok;
+        break;
+      case 'roll':
+        ok = gameManager.rollDieV7(room, cpu.id).ok;
+        break;
+      case 'readRoundResult':
+        ok = gameManager.readRoundResult(room, cpu.id).ok;
+        break;
+      case 'readyNextGame':
+        ok = gameManager.readyForNextGame(room, cpu.id).ok;
+        break;
+    }
+    if (!ok) {
+      return;
+    }
+    repository.save(room.code, buildRoomSnapshot(room, null, Date.now(), gameManager.getV7Game(room.code) ?? null)).catch((err: unknown) => {
+      console.error(`[persistence] failed to save room ${room.code}:`, err);
+    });
+    broadcastHandsView(io, store, gameManager, room);
+  };
   const now = options.now ?? Date.now;
   const slots = new Map<string, CpuSlot>();
 
@@ -85,6 +150,10 @@ export function startCpuDriver(
           continue;
         }
         liveKeys.add(`${code}:${cpu.id}`);
+        if (gameManager.getV7Game(code) !== undefined) {
+          tickV7(room, cpu);
+          continue;
+        }
         const slot = slotFor(code, cpu.id);
         const action = decide(room, cpu, slot);
         if (action === null) {
@@ -106,6 +175,9 @@ export function startCpuDriver(
     }
     for (const key of slots.keys()) {
       if (!liveKeys.has(key)) slots.delete(key);
+    }
+    for (const key of v7Slots.keys()) {
+      if (!liveKeys.has(key)) v7Slots.delete(key);
     }
   };
 
