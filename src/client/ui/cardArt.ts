@@ -1,50 +1,122 @@
 /**
- * カード種別ごとのプレースホルダー画像(インラインSVG)。
- * 外部アセット無し、`CardKind | 'hidden'` + 番号(1〜5、安全カードのみ)から直接SVG文字列を生成する。
+ * カード種別ごとのカード絵(インラインSVG)。紙のテストプレイキット(カードデザイン一覧.png)に合わせた見た目。
+ * `CardKind | 'hidden'` + 番号(1〜5、安全カードのみ)から直接SVG文字列を生成する。
+ * 文字は index.html で読み込む Dela Gothic One / Zen Kaku Gothic New を使う。
  */
 
 import type { CardKind, ChanceRole } from '../../shared/types.js';
+import guardRabbitSvg from '../assets/guard-rabbit.svg?raw';
 
 export type CardArtKind = CardKind | 'hidden';
 
 const CARD_VIEWBOX = '0 0 60 84';
-const CARD_FRAME = '<rect x="2" y="2" width="56" height="80" rx="8" fill="FILL" stroke="STROKE" stroke-width="3"/>';
+const INK = '#1d1720';
+const RED = '#b3263a';
+const DELA = `font-family="'Dela Gothic One', sans-serif"`;
+const ZEN = `font-family="'Zen Kaku Gothic New', sans-serif" font-weight="900"`;
 
-function frame(fill: string, stroke: string): string {
-  return CARD_FRAME.replace('FILL', fill).replace('STROKE', stroke);
+/** キットの地色(内側)。外側は白ふち。 */
+const FILL = {
+  safe: '#cdefd8',
+  bomb: '#ffb9b0',
+  chance: '#fff0a6',
+} as const;
+
+/** 白ふち + 内側の地色。 */
+function frame(fill: string): string {
+  return `<rect x="0.5" y="0.5" width="59" height="83" rx="5" fill="#ffffff"/>
+    <rect x="3" y="3" width="54" height="78" rx="3.5" fill="${fill}"/>`;
 }
 
-function numberGlyph(number: number | null, color: string): string {
+/** 上辺中央の OPEN(白地に黒文字)と、下辺中央の上下逆さ CLOSE(黒地に白文字)。 */
+function openClose(): string {
+  return `
+    <rect x="21" y="5" width="18" height="6" rx="3" fill="#ffffff" stroke="${INK}" stroke-width="0.8"/>
+    <text x="30" y="9.6" text-anchor="middle" font-size="4.2" fill="${INK}" ${DELA}>OPEN</text>
+    <g transform="rotate(180 30 76)">
+      <rect x="21" y="73" width="18" height="6" rx="3" fill="${INK}"/>
+      <text x="30" y="77.6" text-anchor="middle" font-size="4.2" fill="#ffffff" ${DELA}>CLOSE</text>
+    </g>`;
+}
+
+function title(text: string, size: number, y = 61): string {
+  return `<text x="30" y="${y}" text-anchor="middle" font-size="${size}" fill="${INK}" ${DELA}>${text}</text>`;
+}
+
+function caption(text: string, y = 67.5, size = 3.4): string {
+  return `<text x="30" y="${y}" text-anchor="middle" font-size="${size}" fill="#3a3340" ${ZEN}>${text}</text>`;
+}
+
+/** セーフカードの左上の番号。手札の小さい表示でも読めるよう大きめ。 */
+function cornerNumber(number: number | null): string {
   if (number === null) {
     return '';
   }
-  return `<text x="30" y="58" text-anchor="middle" font-size="32" font-weight="bold" fill="${color}" font-family="sans-serif">${number}</text>`;
+  return `<text x="5" y="21" font-size="18" fill="${INK}" ${DELA}>${number}</text>`;
 }
 
 function hiddenArt(): string {
+  const stripes = Array.from({ length: 12 }, (_, i) => {
+    const x = -60 + i * 12;
+    return `<path d="M${x} 78 L${x + 60} 0 L${x + 66} 0 L${x + 6} 78 Z" fill="#3a3344"/>`;
+  }).join('');
   return `
-    ${frame('#241a13', '#5a4636')}
-    <path d="M22 44c0-9 4-16 8-16s8 7 8 16-4 20-8 20-8-11-8-20z" fill="#3a2c20"/>
-    <ellipse cx="25" cy="30" rx="3.2" ry="9" fill="#4a3a2c" transform="rotate(-18 25 30)"/>
-    <ellipse cx="35" cy="30" rx="3.2" ry="9" fill="#4a3a2c" transform="rotate(18 35 30)"/>
-    <line x1="10" y1="12" x2="50" y2="72" stroke="#1b1410" stroke-width="2" opacity="0.5"/>
-    <line x1="50" y1="12" x2="10" y2="72" stroke="#1b1410" stroke-width="2" opacity="0.5"/>
+    ${frame('#2a2230')}
+    <svg x="3" y="3" width="54" height="78" viewBox="0 0 54 78">${stripes}</svg>
+    <rect x="11" y="20" width="38" height="44" rx="3.5" fill="#ffffff" stroke="${INK}" stroke-width="1.2"/>
+    <circle cx="30" cy="31" r="6" fill="none" stroke="${INK}" stroke-width="1.4"/>
+    <circle cx="30" cy="29.8" r="1.9" fill="${INK}"/>
+    <path d="M29 30.5 L28.4 34.5 H31.6 L31 30.5 Z" fill="${INK}"/>
+    <text x="30" y="48" text-anchor="middle" font-size="8.5" fill="${INK}" ${DELA}>GOTO</text>
+    <text x="30" y="57.5" text-anchor="middle" font-size="8.5" fill="${INK}" ${DELA}>JAIL!</text>
   `;
+}
+
+function carrot(): string {
+  return `
+    <g transform="rotate(30 30 33)" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M30 22 L26 16 M30 22 L30 14 M30 22 L34 16" fill="none" stroke="#3c7a4e" stroke-width="2"/>
+      <path d="M24.5 23 Q30 20 35.5 23 L31 46 Q30 48 29 46 Z" fill="#f08a3c"/>
+      <path d="M27 29 L30 29.5 M28 35 L31 35.5 M28.8 41 L30.6 41.3" fill="none"/>
+    </g>`;
 }
 
 function plainArt(number: number | null): string {
   return `
-    ${frame('#e8dcc4', '#6fa96f')}
-    ${numberGlyph(number, '#4a7a4a')}
+    ${frame(FILL.safe)}
+    ${openClose()}
+    ${cornerNumber(number)}
+    ${carrot()}
+    ${title('セーフ', 9.5)}
+    ${caption('めくれたら生き残り')}
   `;
+}
+
+/** キットの看守うさぎ(viewBox 0 0 200 240)を指定の枠に置く。 */
+function guardRabbit(x: number, y: number, width: number): string {
+  const height = (width * 240) / 200;
+  return guardRabbitSvg.replace('<svg ', `<svg x="${x}" y="${y}" width="${width}" height="${height}" `);
 }
 
 function guardArt(number: number | null): string {
   return `
-    ${frame('#e6e0ee', '#6a5a9e')}
-    <path d="M13 9 L22 12.5 V22 C22 29.5 18 35 13 37.5 C8 35 4 29.5 4 22 V12.5 Z" fill="none" stroke="#6a5a9e" stroke-width="2.2"/>
-    ${numberGlyph(number, '#6a5a9e')}
+    ${frame(FILL.safe)}
+    ${openClose()}
+    ${guardRabbit(15, 13, 32)}
+    ${cornerNumber(number)}
+    ${title('セーフ', 9.5, 59.5)}
+    <rect x="12.5" y="62.5" width="35" height="6" rx="3" fill="${RED}"/>
+    <text x="30" y="66.9" text-anchor="middle" font-size="3.6" fill="#ffffff" ${ZEN}>看守イベント発生!</text>
   `;
+}
+
+function starPath(cx: number, cy: number, r: number): string {
+  const points = Array.from({ length: 10 }, (_, i) => {
+    const radius = i % 2 === 0 ? r : r * 0.45;
+    const angle = (Math.PI / 5) * i - Math.PI / 2;
+    return `${(cx + radius * Math.cos(angle)).toFixed(2)} ${(cy + radius * Math.sin(angle)).toFixed(2)}`;
+  });
+  return `M${points.join(' L')} Z`;
 }
 
 /** チャンスカードの扱い(差し込まれた位置で決まる)の表示名。 */
@@ -54,37 +126,60 @@ export const CHANCE_ROLE_LABELS: Readonly<Record<ChanceRole, string>> = {
   bomb: 'ボム扱い(ボムの中。生き残ったら精算時に刑期を1枚返せる)',
 };
 
-/** 扱いが「チャンス」以外なら、右上に印を付けて枠の色を変える。 */
-function chanceRoleBadge(role: ChanceRole | null): string {
+/** 扱いが「チャンス」以外なら、右上に印を付けて内側の枠を色付けする(Web版だけの表示)。 */
+function chanceRoleMark(role: ChanceRole | null): string {
   if (role === 'safe') {
-    return '<circle cx="46" cy="15" r="11" fill="#4a7a4a" stroke="#e8dcc4" stroke-width="2"/><path d="M40 15 l4 5 l8 -10" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>';
+    return `<rect x="3.8" y="3.8" width="52.4" height="76.4" rx="3" fill="none" stroke="#3c7a4e" stroke-width="1.6"/>
+      <circle cx="50" cy="10" r="5.5" fill="#3c7a4e" stroke="#ffffff" stroke-width="1"/>
+      <path d="M47.2 10 l2 2.4 l3.8 -4.6" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
   if (role === 'bomb') {
-    return '<circle cx="45" cy="17" r="10" fill="#15100c" stroke="#c75c4d" stroke-width="2.5"/><path d="M50 9 l4 -5" stroke="#e0a94a" stroke-width="2.5" stroke-linecap="round"/>';
+    return `<rect x="3.8" y="3.8" width="52.4" height="76.4" rx="3" fill="none" stroke="#d8402f" stroke-width="1.6"/>
+      ${bombIcon(50, 10.5, 4.6)}`;
   }
   return '';
 }
 
 function luckyArt(role: ChanceRole | null): string {
-  const stroke = role === 'safe' ? '#4a7a4a' : role === 'bomb' ? '#c75c4d' : '#e0a94a';
+  const corner = (x: number, y: number) =>
+    `<path d="${starPath(x, y, 4.6)}" fill="#f9d649" stroke="${INK}" stroke-width="0.8" stroke-linejoin="round"/>`;
   return `
-    ${frame('#f4d27a', stroke)}
-    <path d="M30 26 L40 58 L20 58 Z" fill="#e0773a"/>
-    <path d="M30 26c-2-6-8-9-14-8 2 6 6 10 14 8z" fill="#6fa96f"/>
-    <path d="M30 26c2-6 8-9 14-8-2 6-6 10-14 8z" fill="#6fa96f"/>
-    <line x1="24" y1="38" x2="36" y2="38" stroke="#f4d27a" stroke-width="1.5" opacity="0.7"/>
-    <line x1="25" y1="46" x2="35" y2="46" stroke="#f4d27a" stroke-width="1.5" opacity="0.7"/>
-    ${chanceRoleBadge(role)}
+    ${frame(FILL.chance)}
+    ${openClose()}
+    ${corner(10, 10)}
+    <g transform="rotate(180 30 42)">${corner(10, 10)}</g>
+    <path d="${starPath(30, 33, 15)}" fill="#f9d649" stroke="${INK}" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M27 27 Q29 25 31 25.5" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round"/>
+    ${title('チャンス', 8.5, 59)}
+    ${caption('次にめくったカードがセーフなら', 64.5, 2.9)}
+    ${caption('刑期トークンを1枚返せる', 68.6, 2.9)}
+    ${chanceRoleMark(role)}
   `;
+}
+
+/** 笑顔の爆弾。(cx, cy) が本体の中心、r が半径。 */
+function bombIcon(cx: number, cy: number, r: number): string {
+  const s = r / 12;
+  return `
+    <g transform="translate(${cx} ${cy}) scale(${s})" stroke="${INK}" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7 -9 Q11 -15 15 -16" fill="none" stroke-width="2.2"/>
+      <path d="M15 -16 l4 -4 M15 -16 l5 1 M15 -16 l1 -5" fill="none" stroke="#e5533d" stroke-width="2"/>
+      <rect x="3.5" y="-13" width="6" height="5" rx="1" transform="rotate(35 6.5 -10.5)" fill="#2a2230"/>
+      <circle r="12" fill="#2a2230" stroke-width="2"/>
+      <path d="M-6 -1 Q-4 -4 -2 -1 M2 -1 Q4 -4 6 -1" fill="none" stroke="#ffffff" stroke-width="1.8"/>
+      <path d="M-6 3 Q0 9 6 3" fill="none" stroke="#ffffff" stroke-width="1.8"/>
+    </g>`;
 }
 
 function bombArt(): string {
   return `
-    ${frame('#4a2622', '#c75c4d')}
-    <circle cx="28" cy="48" r="16" fill="#15100c" stroke="#c75c4d" stroke-width="2"/>
-    <circle cx="28" cy="48" r="5" fill="#2a1f18"/>
-    <path d="M34 34 L40 24" stroke="#8a6a4a" stroke-width="3" stroke-linecap="round"/>
-    <path d="M40 24 l3-6 M40 24 l6 1 M40 24 l-2-6" stroke="#e0a94a" stroke-width="2" stroke-linecap="round"/>
+    ${frame(FILL.bomb)}
+    ${openClose()}
+    ${bombIcon(10.5, 11, 4.6)}
+    <g transform="rotate(180 30 42)">${bombIcon(10.5, 11, 4.6)}</g>
+    ${bombIcon(29, 35, 12)}
+    ${title('ボム', 11)}
+    ${caption('めくったら脱落')}
   `;
 }
 
@@ -103,7 +198,7 @@ function artFor(kind: CardArtKind, number: number | null, role: ChanceRole | nul
   }
 }
 
-/** `kind`(+安全カードなら1〜5の`number`、チャンスなら扱い)のプレースホルダーカード画像(SVG)をHTML文字列で返す。 */
+/** `kind`(+安全カードなら1〜5の`number`、チャンスなら扱い)のカード画像(SVG)をHTML文字列で返す。 */
 export function cardArtSvg(kind: CardArtKind, number: number | null = null, chanceRole: ChanceRole | null = null): string {
   return `<svg viewBox="${CARD_VIEWBOX}" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">${artFor(kind, number, chanceRole)}</svg>`;
 }
