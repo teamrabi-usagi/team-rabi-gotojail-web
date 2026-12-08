@@ -69,11 +69,11 @@ describe('ver7 setup and hands', () => {
     expect(compositionFor(4, true).outs).toBe(6);
   });
 
-  it('gives the extra outs to every player tied for the most total relief (none when all are 0)', () => {
+  it('gives the extra outs to every player tied for the shortest current sentence (none when all sentences are equal)', () => {
     const s = newGame();
-    player(s, 'a').totalRelief = 5;
-    player(s, 'b').totalRelief = 5;
-    player(s, 'c').totalRelief = 2;
+    player(s, 'a').sentence = 35;
+    player(s, 'b').sentence = 35;
+    player(s, 'c').sentence = 38;
     s.phase = 'round_end';
     advanceFromRoundEndV7(s, seededRng(2), 0);
     expect(s.roundNo).toBe(2);
@@ -86,6 +86,28 @@ describe('ver7 setup and hands', () => {
     t.phase = 'round_end';
     advanceFromRoundEndV7(t, seededRng(3), 0);
     for (const id of ids) expect(player(t, id).hand.filter((c) => c.kind === 'out')).toHaveLength(3);
+
+    const u = newGame();
+    for (const id of ids) player(u, id).sentence = 37;
+    u.phase = 'round_end';
+    advanceFromRoundEndV7(u, seededRng(4), 0);
+    for (const id of ids) expect(player(u, id).hand.filter((c) => c.kind === 'out')).toHaveLength(3);
+  });
+
+  it('judges by the current sentence, not total relief: relief spent on keys does not make you the leader', () => {
+    const s = newGame();
+    // 6年減刑したが鍵を2つ買って38年になった人より、刑期36年の人が首位。
+    player(s, 'a').totalRelief = 6;
+    player(s, 'a').sentence = 38;
+    player(s, 'b').totalRelief = 4;
+    player(s, 'b').sentence = 36;
+    player(s, 'c').totalRelief = 3;
+    player(s, 'c').sentence = 37;
+    s.phase = 'round_end';
+    advanceFromRoundEndV7(s, seededRng(5), 0);
+    expect(player(s, 'a').composition.outs).toBe(3);
+    expect(player(s, 'b').composition.outs).toBe(4);
+    expect(player(s, 'c').composition.outs).toBe(3);
   });
 
   it('hides only the viewer\'s own unflipped cards, but shows them their composition', () => {

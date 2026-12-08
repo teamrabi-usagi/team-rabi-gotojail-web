@@ -51,7 +51,7 @@ export interface V7PlayerState {
   /** ダイスでこの目が出たら手錠が外れる(昇順)。最初は自分の囚人番号だけ。 */
   okFaces: number[];
   keysBought: number;
-  /** これまでのラウンドで確定した減刑の合計(首位への追加アウトの判定に使う)。 */
+  /** これまでのラウンドで確定した減刑の合計(表示用。追加アウトの判定は今の刑期で行う)。 */
   totalRelief: number;
   reliefByRound: number[];
   hand: V7Card[];
@@ -132,14 +132,17 @@ export function reliefYearsForRound(roundNo: number): number[] {
   return [roundNo, roundNo + 1, roundNo + 2];
 }
 
-/** ラウンド開始時点で累計の減刑が一番多い人(全員0なら誰もいない)。 */
-export function reliefLeaders(players: readonly { playerId: string; totalRelief: number }[]): string[] {
-  const max = Math.max(0, ...players.map((p) => p.totalRelief));
-  if (max <= 0) return [];
-  return players.filter((p) => p.totalRelief === max).map((p) => p.playerId);
+/**
+ * ラウンド開始時点で今の刑期が一番短い人(同点なら全員)。鍵を買って増えた分も含めた今の刑期で比べる。
+ * 全員の刑期が同じなら誰もいない(例: 誰も減っていない40年のまま)。
+ */
+export function sentenceLeaders(players: readonly { playerId: string; sentence: number }[]): string[] {
+  const min = Math.min(...players.map((p) => p.sentence));
+  if (players.every((p) => p.sentence === min)) return [];
+  return players.filter((p) => p.sentence === min).map((p) => p.playerId);
 }
 
-/** 手札の内訳。首位には (ラウンド−1) 枚のアウトを追加する。 */
+/** 手札の内訳。首位(今の刑期が一番短い人)には (ラウンド−1) 枚のアウトを追加する。 */
 export function compositionFor(roundNo: number, isLeader: boolean): V7Composition {
   return {
     reliefYears: reliefYearsForRound(roundNo),
@@ -212,7 +215,7 @@ export function startRoundV7(state: GameStateV7, rng: Rng, now: number): void {
   state.phase = 'round_active';
   state.lastRoundSummary = null;
   state.roundResultReadyIds = [];
-  const leaders = reliefLeaders(playersInOrder(state));
+  const leaders = sentenceLeaders(playersInOrder(state));
   for (const p of playersInOrder(state)) {
     p.composition = compositionFor(state.roundNo, leaders.includes(p.playerId));
     p.hand = buildHand(p.composition, rng);
