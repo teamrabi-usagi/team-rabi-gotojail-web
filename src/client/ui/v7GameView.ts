@@ -1,9 +1,10 @@
 /**
  * ver7(インカの黄金風)のゲーム画面。サーバーから届く本人視点のビュー(`v7:view`)だけで描く。
- * - round_active: 各席に囚人番号・刑期・手錠・OKの目・手札。自分の手札は裏のまま、どこからでもクリックでめくる。
+ * - round_active: 各席に囚人番号・刑期・未払い(鍵の代金。ゲーム終了時に刑期へ足す)・もらったアウトの枚数・手錠・OKの目・手札。自分の手札は裏のまま、どこからでもクリックでめくる。
  * - dice / round_end: ジャッジのオーバーレイ(そのラウンドの減刑・アウト・ダイス)。手錠が付いている人は鍵を買って振る。
  *   全員が振り終わると「読んだ」の確認欄が出る(ver6と同じ作法)。
- * - game_end: 結果発表と「次のゲームへ」。
+ *   最後のジャッジでは、結果発表の前に未払いを刑期へ足すことも見せる。
+ * - game_end: 結果発表(刑期+未払い=最終の刑期)と「次のゲームへ」。
  */
 
 import type { V7Card } from '../../shared/v7/engine.js';
@@ -103,6 +104,8 @@ function renderSeat(view: V7View, ctx: V7Context, p: V7PlayerView, callbacks: V7
   head.appendChild(el('span', `v7-seat-name${isSelf ? ' you' : ''}`, `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}${ctx.disconnectedIds.has(p.playerId) ? '(切断中)' : ''}`));
   head.appendChild(el('span', 'v7-sentence', `刑期 ${p.sentence}年`));
   seat.appendChild(head);
+  seat.appendChild(el('div', 'v7-seat-line v7-unpaid', `未払い ${p.unpaid}年(鍵の代金。ゲーム終了時に刑期へ足す)`));
+  seat.appendChild(el('div', 'v7-seat-line', `もらったアウト ${p.extraOuts}枚(累計の減刑トップでもらう。毎ラウンド手札に入る)`));
   seat.appendChild(el('div', 'v7-seat-line', cuffText(p)));
   seat.appendChild(el('div', 'v7-seat-line', statusText(view, p)));
   const comp = p.composition;
@@ -114,7 +117,7 @@ function renderSeat(view: V7View, ctx: V7Context, p: V7PlayerView, callbacks: V7
 /** OKの目を買うボタン(1〜12)。手錠が付いていて、まだ振っていない間だけ押せる。 */
 function renderKeyShop(view: V7View, me: V7PlayerView, callbacks: V7Callbacks): HTMLElement {
   const box = el('div', 'v7-keys');
-  box.appendChild(el('div', 'chat-form-label', `OKの目を買う(1つ刑期+${view.keyCost}年)`));
+  box.appendChild(el('div', 'chat-form-label', `OKの目を買う(1つ未払い+${view.keyCost}年。ゲーム終了時に刑期へ足す)`));
   const row = el('div', 'chat-count-row');
   for (let f = 1; f <= view.dieFaces; f++) {
     const owned = me.okFaces.includes(f);
@@ -236,6 +239,8 @@ function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
   if (!fresh) titleEl.style.opacity = '1';
   modal.appendChild(titleEl);
 
+  const ended = view.winnerIds !== null || view.roundNo >= view.totalRounds;
+  const settling = view.phase === 'round_end' && ended;
   const list = el('div', 'judge-hands');
   for (const row of summary.players) {
     const p = view.players.find((x) => x.playerId === row.playerId);
@@ -250,18 +255,32 @@ function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
       cards.appendChild(cardEl(c, { mini: true, flipped: order < 0, ...(order >= 0 ? { order: order + 1 } : {}) }));
     });
     box.appendChild(cards);
+    if (row.gotOut) box.appendChild(el('div', 'v7-dice-line', '🎴 累計の減刑トップ!アウトを1枚もらう(この先ずっと手札に入る)'));
     const dice = p.cuffed
       ? `🔒 OKの目 ${p.okFaces.join('・')}${row.roll !== null ? ` 🎲${row.roll} はずれ` : view.phase === 'dice' ? ' 🎲まだ振っていません' : ''}`
       : row.unlocked
         ? `🎲${row.roll} → 🔓手錠が外れた!`
         : '🔓手錠は外れています';
     box.appendChild(el('div', 'v7-dice-line', dice));
+    box.appendChild(
+      el(
+        'div',
+        'v7-dice-line v7-unpaid',
+        settling
+          ? `💸 未払い${p.unpaid}年を刑期へ足す: 刑期 ${p.sentence} + ${p.unpaid} → ${p.sentence + p.unpaid}年`
+          : `未払い ${p.unpaid}年(ゲーム終了時に刑期へ足す)`,
+      ),
+    );
     list.appendChild(box);
   }
   modal.appendChild(list);
 
   if (summary.releasedIds.length > 0) {
     modal.appendChild(el('div', 'judge-announcement v7-release', `🎉 釈放!${summary.releasedIds.map((id) => who(view, ctx, id)).join('・')}が刑期0年で手錠も外れていたので優勝!`));
+  }
+
+  if (settling) {
+    modal.appendChild(el('div', 'judge-announcement', '💸 ゲーム終了!鍵の代金(未払い)をまとめて刑期へ足して、その刑期で判決します'));
   }
 
   const me = view.players.find((p) => p.playerId === view.viewerPlayerId);
@@ -278,7 +297,6 @@ function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
     }
     modal.appendChild(panel);
   } else {
-    const ended = view.winnerIds !== null || view.roundNo >= view.totalRounds;
     const ready = buildReadyPanel({
       playerIds: view.players.map((p) => p.playerId),
       readyIds: view.roundResultReadyIds,
@@ -318,7 +336,13 @@ function renderGameEnd(container: HTMLElement, view: V7View, ctx: V7Context, cal
     row.style.transform = 'none';
     row.appendChild(el('span', 'standing-rank', isWinner ? '🏆 釈放' : p.cuffed ? '🔒' : '🔓'));
     row.appendChild(el('span', 'standing-name', `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}`));
-    row.appendChild(el('span', 'standing-sentence', `刑期${p.sentence}年 ${p.cuffed ? '手錠あり' : '手錠なし'}(鍵${p.keysBought}個)`));
+    row.appendChild(
+      el(
+        'span',
+        'standing-sentence',
+        `刑期${p.sentence - p.paidAtEnd}年+未払い${p.paidAtEnd}年=${p.sentence}年 ${p.cuffed ? '手錠あり' : '手錠なし'}(鍵${p.keysBought}個)`,
+      ),
+    );
     list.appendChild(row);
   }
   root.appendChild(list);
@@ -330,7 +354,7 @@ function renderGameEnd(container: HTMLElement, view: V7View, ctx: V7Context, cal
   msg.style.animation = 'none';
   msg.style.opacity = '1';
   root.appendChild(msg);
-  root.appendChild(el('div', 'lobby-note', '手錠が外れている人の中で刑期が一番少ない人の勝ち(誰も外せなかったら全員の中で一番少ない人)'));
+  root.appendChild(el('div', 'lobby-note', '未払いを足した後の刑期で判定。手錠が外れている人の中で刑期が一番少ない人の勝ち(誰も外せなかったら全員の中で一番少ない人)'));
   const ready = buildReadyPanel({
     playerIds: view.players.map((p) => p.playerId),
     readyIds: view.nextGameReadyIds,
@@ -362,7 +386,7 @@ export function renderV7GameView(container: HTMLElement, view: V7View, ctx: V7Co
   const header = el('div', 'panel game-header');
   header.appendChild(el('div', '', `ラウンド ${view.roundNo} / ${view.totalRounds}`));
   header.appendChild(
-    el('div', 'multiplier-label', `手札のどこからでも1枚ずつめくる。アウト${view.outsToBust}枚でそのラウンドの減刑は0。看守の次は必ずめくって減刑+1年。`),
+    el('div', 'multiplier-label', `手札のどこからでも1枚ずつめくる。アウト${view.outsToBust}枚でそのラウンドの減刑は0。看守の次は必ずめくって減刑+1年。各ラウンドの終わりに累計の減刑トップはアウトを1枚もらい、以後ずっと手札に入る。`),
   );
   if (view.roundEndsAt !== null) {
     const sec = Math.max(0, Math.ceil((view.roundEndsAt - Date.now()) / 1000));

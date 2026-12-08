@@ -63,51 +63,67 @@ describe('ver7 setup and hands', () => {
     expect(p.hand.filter((c) => c.kind === 'relief').map((c) => (c.kind === 'relief' ? c.years : 0)).sort()).toEqual([1, 2, 3]);
     expect(p.hand.filter((c) => c.kind === 'out')).toHaveLength(3);
     expect(p.hand.filter((c) => c.kind === 'guard')).toHaveLength(1);
-    expect(compositionFor(4, false).reliefYears).toEqual([4, 5, 6]);
-    expect(compositionFor(2, true).outs).toBe(4);
-    expect(compositionFor(3, true).outs).toBe(5);
-    expect(compositionFor(4, true).outs).toBe(6);
+    expect(compositionFor(4, 0).reliefYears).toEqual([4, 5, 6]);
+    expect(compositionFor(2, 1).outs).toBe(4);
+    expect(compositionFor(4, 3).outs).toBe(6);
   });
 
-  it('gives the extra outs to every player tied for the shortest current sentence (none when all sentences are equal)', () => {
+  it('gives one out to every player tied for the top total relief at the end of each round, carried into every later round', () => {
     const s = newGame();
-    player(s, 'a').sentence = 35;
-    player(s, 'b').sentence = 35;
-    player(s, 'c').sentence = 38;
-    s.phase = 'round_end';
-    advanceFromRoundEndV7(s, seededRng(2), 0);
+    setHand(s, 'a', [R(3), O, O, O, G, R(1), R(2)]);
+    setHand(s, 'b', [R(3), O, O, O, G, R(1), R(2)]);
+    setHand(s, 'c', [R(2), O, O, O, G, R(1), R(3)]);
+    flipCardV7(s, 'a', 0, 1);
+    flipCardV7(s, 'b', 0, 1);
+    flipCardV7(s, 'c', 0, 1);
+    for (const id of ids) stopV7(s, id, 1);
+    expect(ids.map((id) => player(s, id).extraOuts)).toEqual([1, 1, 0]);
+    expect(s.lastRoundSummary!.players.map((p) => p.gotOut)).toEqual([true, true, false]);
+    for (const id of ids) rollDieV7(s, id, fixedRng(11.5 / 12));
+    for (const id of ids) markRoundResultReadV7(s, id);
+    advanceFromRoundEndV7(s, seededRng(2), 2);
     expect(s.roundNo).toBe(2);
     expect(player(s, 'a').hand.filter((c) => c.kind === 'out')).toHaveLength(4);
-    expect(player(s, 'b').hand.filter((c) => c.kind === 'out')).toHaveLength(4);
+    expect(player(s, 'b').composition.outs).toBe(4);
     expect(player(s, 'c').hand.filter((c) => c.kind === 'out')).toHaveLength(3);
     expect(player(s, 'a').hand.filter((c) => c.kind === 'relief').map((c) => (c.kind === 'relief' ? c.years : 0)).sort()).toEqual([2, 3, 4]);
+    expect(player(s, 'a').hand.filter((c) => c.kind === 'guard')).toHaveLength(1);
 
-    const t = newGame();
-    t.phase = 'round_end';
-    advanceFromRoundEndV7(t, seededRng(3), 0);
-    for (const id of ids) expect(player(t, id).hand.filter((c) => c.kind === 'out')).toHaveLength(3);
+    // 2R: c が4年減刑(累計6年)で単独トップ → c が1枚。累計で見るので a・b(累計3年)はもらわない。
+    setHand(s, 'c', [R(4), O, O, O, G, R(2), R(3)]);
+    flipCardV7(s, 'c', 0, 3);
+    for (const id of ids) stopV7(s, id, 3);
+    expect(s.lastRoundSummary!.players.map((p) => p.gotOut)).toEqual([false, false, true]);
+    for (const id of ids) rollDieV7(s, id, fixedRng(11.5 / 12));
+    for (const id of ids) markRoundResultReadV7(s, id);
+    advanceFromRoundEndV7(s, seededRng(3), 4);
+    expect(ids.map((id) => player(s, id).composition.outs)).toEqual([4, 4, 4]);
 
-    const u = newGame();
-    for (const id of ids) player(u, id).sentence = 37;
-    u.phase = 'round_end';
-    advanceFromRoundEndV7(u, seededRng(4), 0);
-    for (const id of ids) expect(player(u, id).hand.filter((c) => c.kind === 'out')).toHaveLength(3);
+    // 3R: 誰も減刑しなくても、累計トップの c がまた1枚もらう。4Rの手札に持ち越す。
+    for (const id of ids) stopV7(s, id, 5);
+    expect(s.lastRoundSummary!.players.map((p) => p.gotOut)).toEqual([false, false, true]);
+    for (const id of ids) rollDieV7(s, id, fixedRng(11.5 / 12));
+    for (const id of ids) markRoundResultReadV7(s, id);
+    advanceFromRoundEndV7(s, seededRng(4), 6);
+    expect(s.roundNo).toBe(4);
+    expect(ids.map((id) => player(s, id).composition.outs)).toEqual([4, 4, 5]);
+    expect(player(s, 'c').hand.filter((c) => c.kind === 'out')).toHaveLength(5);
+    expect(toV7View(s, 'b').players.map((p) => p.extraOuts)).toEqual([1, 1, 2]);
   });
 
-  it('judges by the current sentence, not total relief: relief spent on keys does not make you the leader', () => {
+  it('gives no out while nobody has any total relief, and ignores unpaid key costs', () => {
     const s = newGame();
-    // 6年減刑したが鍵を2つ買って38年になった人より、刑期36年の人が首位。
-    player(s, 'a').totalRelief = 6;
-    player(s, 'a').sentence = 38;
-    player(s, 'b').totalRelief = 4;
-    player(s, 'b').sentence = 36;
-    player(s, 'c').totalRelief = 3;
-    player(s, 'c').sentence = 37;
-    s.phase = 'round_end';
-    advanceFromRoundEndV7(s, seededRng(5), 0);
-    expect(player(s, 'a').composition.outs).toBe(3);
-    expect(player(s, 'b').composition.outs).toBe(4);
-    expect(player(s, 'c').composition.outs).toBe(3);
+    buyKeyV7(s, 'a', 5);
+    buyKeyV7(s, 'a', 6);
+    for (const id of ids) stopV7(s, id, 1);
+    expect(ids.map((id) => player(s, id).extraOuts)).toEqual([0, 0, 0]);
+
+    const t = newGame();
+    player(t, 'a').totalRelief = 6;
+    player(t, 'a').unpaid = 6;
+    player(t, 'b').totalRelief = 4;
+    for (const id of ids) stopV7(t, id, 1);
+    expect(ids.map((id) => player(t, id).extraOuts)).toEqual([1, 0, 0]);
   });
 
   it('hides only the viewer\'s own unflipped cards, but shows them their composition', () => {
@@ -198,13 +214,15 @@ describe('ver7 round end, release and dice', () => {
     expect(player(s, 'a').status).toBe('timeout');
   });
 
-  it('buys OK faces for 2 years each and unlocks on a matching roll', () => {
+  it('buys OK faces for 2 unpaid years each and unlocks on a matching roll', () => {
     const s = newGame();
     expect(buyKeyV7(s, 'a', 1).ok).toBe(false); // もうOK
     expect(buyKeyV7(s, 'a', 13).ok).toBe(false);
     expect(buyKeyV7(s, 'a', 7).ok).toBe(true);
     expect(player(s, 'a').okFaces).toEqual([1, 7]);
-    expect(player(s, 'a').sentence).toBe(42);
+    expect(player(s, 'a').sentence).toBe(40);
+    expect(player(s, 'a').unpaid).toBe(2);
+    expect(toV7View(s, 'b').players.find((p) => p.playerId === 'a')).toMatchObject({ sentence: 40, unpaid: 2 });
     for (const id of ids) stopV7(s, id, 1);
     expect(s.phase).toBe('dice');
     // 7 の目: (7-1)/12 、2 の目: 1/12 、5 の目
@@ -274,5 +292,92 @@ describe('ver7 round end, release and dice', () => {
         { playerId: 'c', sentence: 9, cuffed: true },
       ]),
     ).toEqual(['b', 'c']);
+  });
+});
+
+describe('ver7 unpaid key cost', () => {
+  it('releases only when sentence + unpaid reaches 0, letting an uncuffed sentence go below 0 to cancel the unpaid years', () => {
+    const s = newGame();
+    player(s, 'a').cuffed = false;
+    player(s, 'a').sentence = 3;
+    player(s, 'a').unpaid = 4;
+    setHand(s, 'a', [R(3), O, O, O, G, R(1), R(2)]);
+    flipCardV7(s, 'a', 0, 1);
+    for (const id of ids) stopV7(s, id, 1);
+    expect(player(s, 'a').sentence).toBe(0);
+    expect(s.winnerIds).toBeNull();
+    expect(s.phase).toBe('dice');
+
+    for (const id of ids) if (player(s, id).cuffed) rollDieV7(s, id, fixedRng(11.5 / 12)); // 12: 誰もOKでない
+    for (const id of ids) markRoundResultReadV7(s, id);
+    advanceFromRoundEndV7(s, seededRng(2), 2);
+    setHand(s, 'a', [R(5), O, O, O, G, R(2), R(3)]);
+    flipCardV7(s, 'a', 0, 3);
+    for (const id of ids) stopV7(s, id, 3);
+    // 5年減って -4年、未払い4年と合わせて0年 → 釈放(減刑の余りは捨てる)
+    expect(player(s, 'a').sentence).toBe(-4);
+    expect(s.phase).toBe('round_end');
+    expect(s.winnerIds).toEqual(['a']);
+    expect(s.lastRoundSummary!.players.find((p) => p.playerId === 'a')).toMatchObject({ sentenceAfter: -4, unpaid: 4 });
+
+    for (const id of ids) markRoundResultReadV7(s, id);
+    advanceFromRoundEndV7(s, seededRng(1), 4);
+    expect(s.phase).toBe('game_end');
+    expect(player(s, 'a')).toMatchObject({ sentence: 0, unpaid: 0, paidAtEnd: 4 });
+  });
+
+  it('a cuffed player still stops at 0 years and keeps the unpaid years', () => {
+    const s = newGame();
+    player(s, 'a').sentence = 2;
+    player(s, 'a').unpaid = 2;
+    setHand(s, 'a', [R(3), O, O, O, G, R(1), R(2)]);
+    flipCardV7(s, 'a', 0, 1);
+    for (const id of ids) stopV7(s, id, 1);
+    expect(player(s, 'a')).toMatchObject({ sentence: 0, unpaid: 2 });
+  });
+
+  it('unlocking at 0 years does not release while years are still unpaid', () => {
+    const s = newGame();
+    player(s, 'a').sentence = 0;
+    player(s, 'a').unpaid = 2;
+    player(s, 'b').sentence = 0;
+    for (const id of ids) stopV7(s, id, 1);
+    rollDieV7(s, 'a', fixedRng(0)); // 1 = 囚人1番
+    rollDieV7(s, 'b', fixedRng(1.5 / 12)); // 2 = 囚人2番
+    rollDieV7(s, 'c', fixedRng(0));
+    expect(s.phase).toBe('round_end');
+    expect(player(s, 'a').cuffed).toBe(false);
+    expect(s.winnerIds).toEqual(['b']);
+  });
+
+  it('adds the unpaid years at the end of round 4 and judges the winner on the settled sentence', () => {
+    const s = newGame();
+    s.roundNo = 4;
+    player(s, 'a').sentence = 10;
+    player(s, 'a').unpaid = 4;
+    player(s, 'a').cuffed = false;
+    player(s, 'b').sentence = 12;
+    player(s, 'b').cuffed = false;
+    player(s, 'c').sentence = 5;
+    player(s, 'c').unpaid = 6;
+    s.phase = 'round_end';
+    advanceFromRoundEndV7(s, seededRng(1), 0);
+    expect(s.phase).toBe('game_end');
+    expect(player(s, 'a')).toMatchObject({ sentence: 14, unpaid: 0, paidAtEnd: 4 });
+    expect(player(s, 'b')).toMatchObject({ sentence: 12, unpaid: 0, paidAtEnd: 0 });
+    expect(player(s, 'c')).toMatchObject({ sentence: 11, unpaid: 0, paidAtEnd: 6 });
+    expect(s.winnerIds).toEqual(['b']);
+    expect(toV7View(s, 'a').players.find((p) => p.playerId === 'a')).toMatchObject({ sentence: 14, unpaid: 0, paidAtEnd: 4 });
+  });
+
+  it('does not add the unpaid years before the game ends', () => {
+    const s = newGame();
+    buyKeyV7(s, 'a', 5);
+    for (const id of ids) stopV7(s, id, 1);
+    for (const id of ids) rollDieV7(s, id, fixedRng(11.5 / 12));
+    for (const id of ids) markRoundResultReadV7(s, id);
+    advanceFromRoundEndV7(s, seededRng(1), 2);
+    expect(s.roundNo).toBe(2);
+    expect(player(s, 'a')).toMatchObject({ sentence: 40, unpaid: 2, paidAtEnd: 0 });
   });
 });

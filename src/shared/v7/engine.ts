@@ -4,6 +4,8 @@
  *
  * 流れ: round_active(全員同時にめくる) → dice(手錠が付いている人がダイスを振る) → round_end(全員が読んだら次へ)
  *       → 次のラウンド / game_end。誰かが刑期0年で手錠も外れていれば、dice を飛ばして round_end の後に game_end。
+ * 各ラウンドの終わりに累計の減刑が一番多い人(同点は全員、0年は対象外)はアウトを1枚もらい、以後のラウンドの手札にずっと入る。
+ * 鍵(OKの目)の代金は買った瞬間には刑期へ足さず「未払い」に貯め、game_end に入るときにまとめて刑期へ足す。
  */
 
 import type { Rng } from '../types.js';
@@ -16,7 +18,7 @@ export const V7_ROUND_TIMER_SECONDS = 300;
 export const V7_BASE_OUTS = 3;
 /** アウトをこの枚数めくったら、そのラウンドの仮の減刑は0になって終わり。 */
 export const V7_OUTS_TO_BUST = 3;
-/** OKの目を1つ増やすのに払う刑期(年)。 */
+/** OKの目を1つ増やすのに払う刑期(年)。未払いとして記録し、ゲーム終了時に刑期へ足す。 */
 export const V7_KEY_COST = 2;
 export const V7_DIE_FACES = 12;
 /** 看守カードの次にめくった減刑カードに足す年数。 */
@@ -46,13 +48,23 @@ export interface V7PlayerState {
   readonly seat: number;
   /** 座席順に1〜n。ゲーム中は変えない。 */
   readonly prisonerNumber: number;
+  /**
+   * 今の刑期(未払いは含まない)。手錠が付いている間は0年で止まる。手錠が外れていれば
+   * 未払いを打ち消すところ(刑期+未払い=0)まで減る(=マイナスもありうる)。
+   */
   sentence: number;
+  /** 鍵の代金の未払い(年)。ゲーム終了時に刑期へ足して0にする。 */
+  unpaid: number;
+  /** ゲーム終了時に刑期へ足した未払い(表示用。それまでは0)。 */
+  paidAtEnd: number;
   cuffed: boolean;
   /** ダイスでこの目が出たら手錠が外れる(昇順)。最初は自分の囚人番号だけ。 */
   okFaces: number[];
   keysBought: number;
-  /** これまでのラウンドで確定した減刑の合計(表示用。追加アウトの判定は今の刑期で行う)。 */
+  /** これまでのラウンドで確定した減刑の合計(表示用)。 */
   totalRelief: number;
+  /** ラウンドの終わりに累計の減刑トップでもらったアウトの枚数。以後のラウンドの手札に毎回入る(基本の3枚に足す)。 */
+  extraOuts: number;
   reliefByRound: number[];
   hand: V7Card[];
   composition: V7Composition;
@@ -77,12 +89,16 @@ export interface V7RoundPlayerSummary {
   readonly status: V7Status;
   readonly sentenceBefore: number;
   readonly sentenceAfter: number;
+  /** ジャッジ時点の未払い(ダイスの前に買い足した分は unpaid を見る)。 */
+  readonly unpaid: number;
   readonly hand: readonly V7Card[];
   readonly flipOrder: readonly number[];
   /** dice フェーズの結果(振っていなければnull)。 */
   roll: number | null;
   /** このラウンドの後のダイスで手錠が外れたか。 */
   unlocked: boolean;
+  /** このラウンドの終わりに累計の減刑がトップで、アウトを1枚もらったか。 */
+  readonly gotOut: boolean;
 }
 
 export interface V7RoundSummary {
@@ -133,20 +149,20 @@ export function reliefYearsForRound(roundNo: number): number[] {
 }
 
 /**
- * ラウンド開始時点で今の刑期が一番短い人(同点なら全員)。鍵を買って増えた分も含めた今の刑期で比べる。
- * 全員の刑期が同じなら誰もいない(例: 誰も減っていない40年のまま)。
+ * 累計の減刑が一番多い人(同点なら全員)。誰も減刑していない(最大0年)なら誰もいない。
+ * 累計の減刑は確定した減刑の合計だけで、鍵の代金(未払い)は関係ない。
  */
-export function sentenceLeaders(players: readonly { playerId: string; sentence: number }[]): string[] {
-  const min = Math.min(...players.map((p) => p.sentence));
-  if (players.every((p) => p.sentence === min)) return [];
-  return players.filter((p) => p.sentence === min).map((p) => p.playerId);
+export function topTotalReliefIds(players: readonly { playerId: string; totalRelief: number }[]): string[] {
+  const max = Math.max(...players.map((p) => p.totalRelief));
+  if (max <= 0) return [];
+  return players.filter((p) => p.totalRelief === max).map((p) => p.playerId);
 }
 
-/** 手札の内訳。首位(今の刑期が一番短い人)には (ラウンド−1) 枚のアウトを追加する。 */
-export function compositionFor(roundNo: number, isLeader: boolean): V7Composition {
+/** 手札の内訳。減刑3枚(ラウンドごとの年数)+アウト(基本3枚+もらった枚数)+看守1枚。 */
+export function compositionFor(roundNo: number, extraOuts: number): V7Composition {
   return {
     reliefYears: reliefYearsForRound(roundNo),
-    outs: V7_BASE_OUTS + (isLeader ? roundNo - 1 : 0),
+    outs: V7_BASE_OUTS + extraOuts,
     guards: 1,
   };
 }
@@ -171,10 +187,13 @@ export function createGameStateV7(playerIds: readonly string[], rng: Rng, now: n
       seat,
       prisonerNumber: seat + 1,
       sentence: V7_STARTING_SENTENCE,
+      unpaid: 0,
+      paidAtEnd: 0,
       cuffed: true,
       okFaces: [seat + 1],
       keysBought: 0,
       totalRelief: 0,
+      extraOuts: 0,
       reliefByRound: [],
       hand: [],
       composition: { reliefYears: [], outs: 0, guards: 0 },
@@ -215,9 +234,8 @@ export function startRoundV7(state: GameStateV7, rng: Rng, now: number): void {
   state.phase = 'round_active';
   state.lastRoundSummary = null;
   state.roundResultReadyIds = [];
-  const leaders = sentenceLeaders(playersInOrder(state));
   for (const p of playersInOrder(state)) {
-    p.composition = compositionFor(state.roundNo, leaders.includes(p.playerId));
+    p.composition = compositionFor(state.roundNo, p.extraOuts);
     p.hand = buildHand(p.composition, rng);
     p.flipped = p.hand.map(() => false);
     p.flipOrder = [];
@@ -287,9 +305,20 @@ export function stopV7(state: GameStateV7, playerId: string, now: number): { rea
   return { ok: true, roundEnded };
 }
 
+/** 未払いも含めた刑期(釈放の判定やCPUの判断に使う)。 */
+export function sentenceWithUnpaid(p: { readonly sentence: number; readonly unpaid: number }): number {
+  return p.sentence + p.unpaid;
+}
+
+/** 刑期0年(未払い込み)で手錠も外れている = 釈放。 */
+function isReleased(p: V7PlayerState): boolean {
+  return !p.cuffed && sentenceWithUnpaid(p) <= 0;
+}
+
 /**
  * 全員がやめた/アウトになった、または時間切れなら精算してtrue。
- * 確定した減刑だけ刑期を減らし(0年で止める)、手錠が外れていて刑期0年の人は釈放(優勝)。
+ * 確定した減刑だけ刑期を減らし(手錠付きは0年、手錠なしは未払いを打ち消す所で止める)、
+ * 手錠が外れていて刑期+未払いが0年の人は釈放(優勝)。
  * 釈放が出たら round_end(読んだらゲーム終了)、出なければ dice へ。
  */
 export function finishRoundIfReadyV7(state: GameStateV7, now: number, timedOut: boolean): boolean {
@@ -297,14 +326,14 @@ export function finishRoundIfReadyV7(state: GameStateV7, now: number, timedOut: 
   const players = playersInOrder(state);
   if (!timedOut && players.some((p) => p.status === 'playing')) return false;
 
-  const summaries: V7RoundPlayerSummary[] = players.map((p) => {
+  const summaries = players.map((p) => {
     if (p.status === 'playing') {
       p.status = 'timeout';
       p.forcedFlip = false;
     }
     const relief = p.status === 'out' ? 0 : p.pending;
     const sentenceBefore = p.sentence;
-    p.sentence = Math.max(0, p.sentence - relief);
+    p.sentence = Math.max(p.cuffed ? 0 : 0 - p.unpaid, p.sentence - relief);
     p.totalRelief += relief;
     p.reliefByRound.push(relief);
     return {
@@ -314,11 +343,20 @@ export function finishRoundIfReadyV7(state: GameStateV7, now: number, timedOut: 
       status: p.status,
       sentenceBefore,
       sentenceAfter: p.sentence,
+      unpaid: p.unpaid,
       hand: [...p.hand],
       flipOrder: [...p.flipOrder],
       roll: null,
       unlocked: false,
+      gotOut: false,
     };
+  });
+  // このラウンドの分を足した累計の減刑トップ(同点は全員)がアウトを1枚もらう。以後のラウンドにずっと持ち越す。
+  const topIds = topTotalReliefIds(players);
+  const rows: V7RoundPlayerSummary[] = summaries.map((row) => {
+    const gotOut = topIds.includes(row.playerId);
+    if (gotOut) (state.players[row.playerId] as V7PlayerState).extraOuts += 1;
+    return { ...row, gotOut };
   });
 
   // 砂時計の持ち越し(ver6と同じ): 時間切れなら次は満タン、そうでなければ残り時間をそのまま。
@@ -326,8 +364,8 @@ export function finishRoundIfReadyV7(state: GameStateV7, now: number, timedOut: 
   state.roundTimerSeconds = timedOut ? V7_ROUND_TIMER_SECONDS : Math.ceil(remainingMs / 1000);
   state.roundEndsAt = null;
 
-  const releasedIds = players.filter((p) => !p.cuffed && p.sentence === 0).map((p) => p.playerId);
-  state.lastRoundSummary = { roundNo: state.roundNo, timedOut, players: summaries, releasedIds };
+  const releasedIds = players.filter(isReleased).map((p) => p.playerId);
+  state.lastRoundSummary = { roundNo: state.roundNo, timedOut, players: rows, releasedIds };
   state.roundResultReadyIds = [];
   for (const p of players) {
     p.rolled = false;
@@ -343,7 +381,7 @@ export function finishRoundIfReadyV7(state: GameStateV7, now: number, timedOut: 
   return true;
 }
 
-/** OKの目を1つ買う(刑期+2年)。手錠が付いていて、まだこのダイスを振っていない間ならいつでも。 */
+/** OKの目を1つ買う(代金2年は未払いに記録し、ゲーム終了時に刑期へ足す)。手錠が付いていて、まだこのダイスを振っていない間ならいつでも。 */
 export function buyKeyV7(state: GameStateV7, playerId: string, face: number): V7Result {
   if (state.phase === 'game_end') return fail('INVALID_PHASE', 'ゲームは終わっています');
   const p = getPlayer(state, playerId);
@@ -355,7 +393,7 @@ export function buyKeyV7(state: GameStateV7, playerId: string, face: number): V7
   }
   p.okFaces.push(face);
   p.okFaces.sort((a, b) => a - b);
-  p.sentence += V7_KEY_COST;
+  p.unpaid += V7_KEY_COST;
   p.keysBought += 1;
   return { ok: true };
 }
@@ -392,7 +430,7 @@ function finishDiceIfReady(state: GameStateV7): void {
   if (state.phase !== 'dice') return;
   const players = playersInOrder(state);
   if (players.some((p) => p.cuffed && !p.rolled)) return;
-  const released = players.filter((p) => !p.cuffed && p.sentence === 0).map((p) => p.playerId);
+  const released = players.filter(isReleased).map((p) => p.playerId);
   if (released.length > 0) {
     state.winnerIds = released;
     if (state.lastRoundSummary !== null) state.lastRoundSummary.releasedIds = released;
@@ -408,12 +446,25 @@ export function markRoundResultReadV7(state: GameStateV7, playerId: string): V7R
   return { ok: true };
 }
 
-/** round_endから先へ: 釈放が出ていた、または最終ラウンドの後なら結果発表、それ以外は次のラウンド。 */
+/** ゲーム終了時: 未払いをまとめて刑期へ足す。 */
+export function settleUnpaidV7(state: GameStateV7): void {
+  for (const p of playersInOrder(state)) {
+    p.sentence += p.unpaid;
+    p.paidAtEnd += p.unpaid;
+    p.unpaid = 0;
+  }
+}
+
+/**
+ * round_endから先へ: 釈放が出ていた、または最終ラウンドの後なら未払いを刑期へ足して結果発表
+ * (勝者は足した後の刑期で決める)、それ以外は次のラウンド。
+ */
 export function advanceFromRoundEndV7(state: GameStateV7, rng: Rng, now: number): V7Result {
   if (state.phase !== 'round_end') return fail('INVALID_PHASE', 'ラウンドの結果を表示中ではありません');
   if (state.winnerIds !== null || state.roundNo >= V7_TOTAL_ROUNDS) {
     state.lastRoundSummary = null;
     state.roundResultReadyIds = [];
+    settleUnpaidV7(state);
     if (state.winnerIds === null) state.winnerIds = decideWinnersV7(playersInOrder(state));
     state.phase = 'game_end';
   } else {
@@ -422,7 +473,7 @@ export function advanceFromRoundEndV7(state: GameStateV7, rng: Rng, now: number)
   return { ok: true };
 }
 
-/** 手錠が外れている人の中で刑期が一番少ない人(同点は同時優勝)。誰も外せなかったら全員の中で。 */
+/** 手錠が外れている人の中で刑期が一番少ない人(同点は同時優勝)。誰も外せなかったら全員の中で。未払いを足した後の刑期を渡すこと。 */
 export function decideWinnersV7(players: readonly { playerId: string; sentence: number; cuffed: boolean }[]): string[] {
   const free = players.filter((p) => !p.cuffed);
   const pool = free.length > 0 ? free : players;

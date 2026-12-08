@@ -24,11 +24,18 @@ export interface V7PlayerView {
   readonly playerId: string;
   readonly seat: number;
   readonly prisonerNumber: number;
+  /** 未払いを含まない刑期。 */
   readonly sentence: number;
+  /** 鍵の代金の未払い(ゲーム終了時に刑期へ足す)。 */
+  readonly unpaid: number;
+  /** ゲーム終了時に刑期へ足した未払い(game_end の表示用)。 */
+  readonly paidAtEnd: number;
   readonly cuffed: boolean;
   readonly okFaces: readonly number[];
   readonly keysBought: number;
   readonly totalRelief: number;
+  /** ラウンドのトップ減刑でもらったアウトの枚数(手札に毎ラウンド入る)。 */
+  readonly extraOuts: number;
   readonly reliefByRound: readonly number[];
   readonly composition: V7Composition;
   readonly cards: readonly V7CardView[];
@@ -66,10 +73,13 @@ function toPlayerView(p: V7PlayerState, viewerPlayerId: string): V7PlayerView {
     seat: p.seat,
     prisonerNumber: p.prisonerNumber,
     sentence: p.sentence,
+    unpaid: p.unpaid,
+    paidAtEnd: p.paidAtEnd,
     cuffed: p.cuffed,
     okFaces: [...p.okFaces],
     keysBought: p.keysBought,
     totalRelief: p.totalRelief,
+    extraOuts: p.extraOuts,
     reliefByRound: [...p.reliefByRound],
     composition: p.composition,
     cards: p.hand.map((card, i): V7CardView => {

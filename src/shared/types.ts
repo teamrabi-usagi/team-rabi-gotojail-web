@@ -132,7 +132,7 @@ export interface ClientToServerEvents {
   'v7:flip': (payload: { index: number }) => void;
   /** ver7: やめる。 */
   'v7:stop': () => void;
-  /** ver7: OKの目を1つ買う(刑期+2年)。 */
+  /** ver7: OKの目を1つ買う(未払い+2年。ゲーム終了時に刑期へ足す)。 */
   'v7:buyKey': (payload: { face: number }) => void;
   /** ver7: 12面ダイスを振る。 */
   'v7:roll': () => void;

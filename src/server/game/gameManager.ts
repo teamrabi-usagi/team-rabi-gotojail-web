@@ -84,6 +84,12 @@ export class GameManager {
     if ((state as Partial<GameStateV7>).rulesVersion !== V7_RULES_VERSION) {
       return false;
     }
+    // 未払い・アウトの蓄積の導入前のスナップショット: 鍵の代金はもう刑期に入っているので未払いは0、もらったアウトも0から。
+    for (const p of Object.values(state.players)) {
+      p.unpaid ??= 0;
+      p.paidAtEnd ??= 0;
+      p.extraOuts ??= 0;
+    }
     this.v7Games.set(code, state);
     return true;
   }
