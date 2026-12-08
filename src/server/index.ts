@@ -14,6 +14,7 @@ import type { ClientToServerEvents, ServerToClientEvents } from '../shared/types
 import { RoomStore } from './rooms/roomStore.js';
 import { GameManager } from './game/gameManager.js';
 import { startRoundTimerWatcher } from './game/roundTimer.js';
+import { startCpuDriver } from './game/cpuDriver.js';
 import { DEFAULT_ROOM_SNAPSHOT_TTL_MS, registerSocketHandlers } from './socket/handlers.js';
 import type { RoomRepository } from './persistence/roomRepository.js';
 import { MemoryRoomRepository } from './persistence/memoryRoomRepository.js';
@@ -44,6 +45,7 @@ const snapshotTtlMs = Number(process.env['ROOM_SNAPSHOT_TTL_MS'] ?? DEFAULT_ROOM
 
 registerSocketHandlers(io, store, gameManager, repository, snapshotTtlMs);
 startRoundTimerWatcher(io, store, gameManager, repository);
+startCpuDriver(io, store, gameManager, repository);
 
 if (isDurable) {
   console.log('[gotojail-web] persistence: durable (PostgreSQL via DATABASE_URL) — rooms survive process restarts');

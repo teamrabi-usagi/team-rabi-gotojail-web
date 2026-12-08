@@ -9,6 +9,7 @@
  */
 
 import type { RoomStatus } from '../../shared/types.js';
+import { isCpuLevel, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import type { GameState } from '../../shared/game/state.js';
 import type { Room, RoomPlayer } from '../rooms/roomStore.js';
 
@@ -18,6 +19,8 @@ export interface PersistedRoomPlayer {
   readonly isHost: boolean;
   /** raw tokenではなくhashのみ。 */
   readonly reconnectTokenHash: string;
+  /** CPUならその強さ。CPUを入れる前に保存されたsnapshotには無い(=人間)。 */
+  readonly cpuLevel?: CpuLevel | null;
 }
 
 export interface PersistedRoom {
@@ -55,6 +58,7 @@ function toPersistedPlayer(player: RoomPlayer): PersistedRoomPlayer {
     name: player.name,
     isHost: player.isHost,
     reconnectTokenHash: player.reconnectTokenHash,
+    cpuLevel: player.cpuLevel,
   };
 }
 
@@ -69,6 +73,7 @@ export function hydrateRoomFromSnapshot(persisted: PersistedRoom): Room {
       isHost: p.isHost,
       reconnectTokenHash: p.reconnectTokenHash,
       socketId: null,
+      cpuLevel: isCpuLevel(p.cpuLevel) ? p.cpuLevel : null,
     })),
     emptySince: persisted.emptySince,
   };

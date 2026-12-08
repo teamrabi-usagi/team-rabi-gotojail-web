@@ -55,6 +55,8 @@ export interface PublicPlayer {
   readonly name: string;
   readonly isHost: boolean;
   readonly connected: boolean;
+  /** CPUプレイヤーならその強さ。人間ならnull。 */
+  readonly cpuLevel: CpuLevel | null;
 }
 
 /** 全員へ配ってよいルーム情報。 */
@@ -78,6 +80,7 @@ export interface SelfIdentity {
 import type { PublicGameState } from './game/publicState.js';
 import type { HandsView } from './game/handsView.js';
 import type { RoundResolvedSummary } from './game/state.js';
+import type { CpuLevel } from './cpu/cpuPlayer.js';
 
 export interface ChatMessage {
   readonly id: string;
@@ -95,6 +98,10 @@ export interface ClientToServerEvents {
   'room:join': (payload: { code: string; name: string }) => void;
   'room:reconnect': (payload: { code: string; reconnectToken: string }) => void;
   'room:leave': () => void;
+  /** hostのみ・lobby中のみ。指定した強さのCPUを1人加える(人間とCPUを合わせて最大6人)。 */
+  'room:addCpu': (payload: { level: CpuLevel }) => void;
+  /** hostのみ・lobby中のみ。CPUを外す。 */
+  'room:removeCpu': (payload: { playerId: string }) => void;
   /** hostのみ。lobby中の2〜6人roomでゲームを開始する。 */
   'game:start': () => void;
   /** 座席iの持ち主が、自分のラッキーカードを座席(i+1)%nの手札に挿入する位置を選ぶ。 */

@@ -3,6 +3,7 @@
  */
 
 import { OFFICIAL_MIN_PLAYERS, type PublicRoomState } from '../../shared/types.js';
+import { CPU_LEVELS, CPU_LEVEL_LABELS, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 
 export interface LobbyFormCallbacks {
   readonly onCreate: (name: string) => void;
@@ -83,6 +84,8 @@ export function renderReconnecting(container: HTMLElement): void {
 export interface WaitingRoomCallbacks {
   readonly onLeave: () => void;
   readonly onStart: () => void;
+  readonly onAddCpu: (level: CpuLevel) => void;
+  readonly onRemoveCpu: (playerId: string) => void;
 }
 
 export function renderWaitingRoom(
@@ -109,6 +112,7 @@ export function renderWaitingRoom(
   code.textContent = room.code;
   panel.appendChild(code);
 
+  const isHostSelf = room.players.find((p) => p.id === selfPlayerId)?.isHost === true;
   const list = document.createElement('ul');
   list.className = 'player-list';
   for (const player of room.players) {
@@ -125,6 +129,20 @@ export function renderWaitingRoom(
       badge.className = 'badge';
       badge.textContent = 'ホスト';
       li.appendChild(badge);
+    }
+
+    if (player.cpuLevel !== null) {
+      const badge = document.createElement('span');
+      badge.className = 'badge cpu-badge';
+      badge.textContent = 'CPU';
+      li.appendChild(badge);
+      if (isHostSelf) {
+        const remove = document.createElement('button');
+        remove.className = 'secondary cpu-remove';
+        remove.textContent = '外す';
+        remove.addEventListener('click', () => callbacks.onRemoveCpu(player.id));
+        li.appendChild(remove);
+      }
     }
 
     list.appendChild(li);
@@ -146,6 +164,21 @@ export function renderWaitingRoom(
 
   const self = room.players.find((p) => p.id === selfPlayerId);
   if (self?.isHost === true) {
+    if (room.players.length < room.maxPlayers) {
+      const cpuRow = document.createElement('div');
+      cpuRow.className = 'panel cpu-add-row';
+      const label = document.createElement('span');
+      label.textContent = 'CPUを追加:';
+      cpuRow.appendChild(label);
+      for (const level of CPU_LEVELS) {
+        const btn = document.createElement('button');
+        btn.className = 'secondary';
+        btn.textContent = CPU_LEVEL_LABELS[level];
+        btn.addEventListener('click', () => callbacks.onAddCpu(level));
+        cpuRow.appendChild(btn);
+      }
+      container.appendChild(cpuRow);
+    }
 
     const startButton = document.createElement('button');
     startButton.textContent = 'ゲームを開始する';

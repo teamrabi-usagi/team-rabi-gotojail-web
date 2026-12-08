@@ -62,6 +62,8 @@ function showWaitingRoom(): void {
     onStart: () => {
       socket.emit('game:start');
     },
+    onAddCpu: (level) => socket.emit('room:addCpu', { level }),
+    onRemoveCpu: (playerId) => socket.emit('room:removeCpu', { playerId }),
   });
 }
 

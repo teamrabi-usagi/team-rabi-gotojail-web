@@ -23,6 +23,8 @@ import { normalizeCode, type Room, type RoomPlayer, type RoomStore, type StoreRe
 import type { RoomRepository } from '../persistence/roomRepository.js';
 import { buildRoomSnapshot, hydrateRoomFromSnapshot, isSnapshotExpired } from '../persistence/roomSnapshot.js';
 import type { GameManager } from '../game/gameManager.js';
+import type { ResolvedGuardEvent } from '../../shared/game/engine.js';
+import { isCpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import { toPublicGameState } from '../../shared/game/publicState.js';
 import { toHandsView } from '../../shared/game/handsView.js';
 
@@ -114,6 +116,39 @@ export function registerSocketHandlers(
 
       await ensureHydrated(payload?.code);
       void handleEntry(io, store, gameManager, persist, socket, store.reconnect(payload?.code, payload?.reconnectToken));
+    });
+
+    socket.on('room:addCpu', async (payload) => {
+      const binding = store.getBySocket(socket.id);
+      if (binding === null) {
+        socket.emit('room:error', NOT_IN_ROOM_ERROR);
+        return;
+      }
+      const level = payload?.level;
+      if (!isCpuLevel(level)) {
+        socket.emit('room:error', { code: 'INVALID_CPU_LEVEL', message: 'CPUの強さが不正です' });
+        return;
+      }
+      const result = store.addCpu(binding.room, binding.player.id, level);
+      if (!result.ok) {
+        socket.emit('room:error', { code: result.code, message: result.message });
+        return;
+      }
+      await broadcastRoomState(io, store, persist, binding.room);
+    });
+
+    socket.on('room:removeCpu', async (payload) => {
+      const binding = store.getBySocket(socket.id);
+      if (binding === null) {
+        socket.emit('room:error', NOT_IN_ROOM_ERROR);
+        return;
+      }
+      const result = store.removeCpu(binding.room, binding.player.id, payload?.playerId);
+      if (!result.ok) {
+        socket.emit('room:error', { code: result.code, message: result.message });
+        return;
+      }
+      await broadcastRoomState(io, store, persist, binding.room);
     });
 
     socket.on('room:leave', async () => {
@@ -292,18 +327,7 @@ export function registerSocketHandlers(
         return;
       }
 
-      const target = binding.room.players.find((p) => p.id === result.resolved.targetPlayerId);
-      const message =
-        result.resolved.direction === 'left'
-          ? `左隣のプレイヤーは、あと${result.resolved.count}枚は捨てられるはずです`
-          : `右隣のプレイヤーは、あと${result.resolved.count}枚は捨てられるはずです`;
-      io.to(binding.room.code).emit('game:guardEvent:resolved', {
-        targetPlayerId: result.resolved.targetPlayerId,
-        neighborPlayerId: result.resolved.neighborPlayerId,
-        direction: result.resolved.direction,
-        count: result.resolved.count,
-        message: `${target?.name ?? '(不明なプレイヤー)'}: ${message}`,
-      });
+      emitGuardEventResolved(io, binding.room, result.resolved);
       if (result.roundSummary !== null) {
         io.to(binding.room.code).emit('game:round:resolved', result.roundSummary);
       }
@@ -361,7 +385,23 @@ export function registerSocketHandlers(
   });
 }
 
-function emitGameEndedIfNeeded(io: AppServer, gameManager: GameManager, room: Room): void {
+/** 看守イベントへの回答を全員へ知らせる。CPUの回答(cpuDriver.ts)からも使う。 */
+export function emitGuardEventResolved(io: AppServer, room: Room, resolved: ResolvedGuardEvent): void {
+  const target = room.players.find((p) => p.id === resolved.targetPlayerId);
+  const message =
+    resolved.direction === 'left'
+      ? `左隣のプレイヤーは、あと${resolved.count}枚は捨てられるはずです`
+      : `右隣のプレイヤーは、あと${resolved.count}枚は捨てられるはずです`;
+  io.to(room.code).emit('game:guardEvent:resolved', {
+    targetPlayerId: resolved.targetPlayerId,
+    neighborPlayerId: resolved.neighborPlayerId,
+    direction: resolved.direction,
+    count: resolved.count,
+    message: `${target?.name ?? '(不明なプレイヤー)'}: ${message}`,
+  });
+}
+
+export function emitGameEndedIfNeeded(io: AppServer, gameManager: GameManager, room: Room): void {
   const state = gameManager.getGame(room.code);
   if (state?.phase === 'game_end' && state.winnerIds !== null) {
     io.to(room.code).emit('game:ended', { winnerIds: state.winnerIds });
@@ -441,7 +481,7 @@ async function broadcastRoomStateRaw(io: AppServer, store: RoomStore, room: Room
 }
 
 /** ルーム全員へ。公開情報のみ(カード種別データは含まない)。ゲーム未開始なら何もしない。 */
-function broadcastGameStateRaw(io: AppServer, store: RoomStore, gameManager: GameManager, room: Room): void {
+export function broadcastGameStateRaw(io: AppServer, store: RoomStore, gameManager: GameManager, room: Room): void {
   if (store.getRoom(room.code) === undefined) {
     return;
   }
@@ -458,7 +498,7 @@ function broadcastGameStateRaw(io: AppServer, store: RoomStore, gameManager: Gam
  * 手札ビューは視点ごとに異なるため、`io.to(room).emit`では配れない。
  * 接続中の各socketへ個別にemitする(docs/WEB_ARCHITECTURE.md §6)。ゲーム未開始なら何もしない。
  */
-function broadcastHandsView(io: AppServer, store: RoomStore, gameManager: GameManager, room: Room): void {
+export function broadcastHandsView(io: AppServer, store: RoomStore, gameManager: GameManager, room: Room): void {
   if (store.getRoom(room.code) === undefined) {
     return;
   }

@@ -22,19 +22,19 @@ import {
   type StopResult,
 } from '../../shared/game/engine.js';
 import { RULES_VERSION, type GameState } from '../../shared/game/state.js';
-import { MAX_PLAYERS, MIN_PLAYERS, type Room, type StoreResult } from '../rooms/roomStore.js';
+import { isPresent, MAX_PLAYERS, MIN_PLAYERS, type Room, type StoreResult } from '../rooms/roomStore.js';
 
 function fail<T>(code: string, message: string): StoreResult<T> {
   return { ok: false, code, message };
 }
 
 /**
- * 接続中の全員がreadyIdsに入っているか。切断中の人は待たない(切断したままだと誰も先へ進めなくなるため。
- * 座席は残るので、戻れば続きから参加できる)。接続中が0人なら進めない。
+ * 接続中の全員(CPU込み。CPUは自分で押す)がreadyIdsに入っているか。切断中の人は待たない(切断したままだと誰も先へ進めなくなるため。
+ * 座席は残るので、戻れば続きから参加できる)。接続中の人間が0人なら進めない(CPUだけでは進めない)。
  */
 function allConnectedReady(room: Room, readyIds: readonly string[]): boolean {
-  const connected = room.players.filter((p) => p.socketId !== null);
-  return connected.length > 0 && connected.every((p) => readyIds.includes(p.id));
+  const present = room.players.filter(isPresent);
+  return room.players.some((p) => p.socketId !== null) && present.every((p) => readyIds.includes(p.id));
 }
 
 export class GameManager {

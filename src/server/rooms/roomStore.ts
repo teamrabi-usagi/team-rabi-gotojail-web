@@ -1,6 +1,6 @@
 /**
  * ルーム管理(作成/参加/再接続の骨格)。team-rabi-rrrr-webの roomStore.ts パターンを
- * 踏襲し、人数制約だけ2〜5人に変更している。CPU対戦・ソロルームは本ゲームにはない。
+ * 踏襲し、人数制約だけ2〜6人に変更している。ホストはロビーでCPUを加えられる(cpuLevel付きのプレイヤー。socketは持たない)。
  *
  * - `rooms`自体はprocess内のin-memory Mapで、実際のゲーム進行の読み書きは
  *   すべて同期・高速に行う。durable repository(persistence/)と組み合わせ、
@@ -13,6 +13,7 @@
 
 import { randomUUID, randomBytes } from 'node:crypto';
 import type { PublicRoomState, RoomStatus } from '../../shared/types.js';
+import { CPU_LEVEL_LABELS, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import { hashReconnectToken } from './reconnectToken.js';
 
 export const MIN_PLAYERS = 2;
@@ -34,6 +35,13 @@ export interface RoomPlayer {
   /** raw reconnectTokenのSHA-256 hash。broadcast禁止(`toPublicRoomState()`には含めない)。 */
   readonly reconnectTokenHash: string;
   socketId: string | null;
+  /** CPUならその強さ(サーバー側で動かす。常に接続中として扱う)。人間ならnull。 */
+  readonly cpuLevel: CpuLevel | null;
+}
+
+/** 接続中の人間か、CPU(CPUは常にその場にいる)。 */
+export function isPresent(player: RoomPlayer): boolean {
+  return player.cpuLevel !== null || player.socketId !== null;
 }
 
 export interface Room {
@@ -229,6 +237,48 @@ export class RoomStore {
     return { room, player };
   }
 
+  /** hostのみ・lobby中のみ。CPUを1人加える。 */
+  addCpu(room: Room, requestingPlayerId: string, level: CpuLevel): StoreResult<RoomPlayer> {
+    const check = this.checkHostInLobby(room, requestingPlayerId);
+    if (!check.ok) {
+      return fail(check.code, check.message);
+    }
+    if (room.players.length >= MAX_PLAYERS) {
+      return fail('ROOM_FULL', `ルームの定員(${MAX_PLAYERS}人)に達しています`);
+    }
+    const label = CPU_LEVEL_LABELS[level];
+    let no = 1;
+    while (room.players.some((p) => p.name === `CPU${no}(${label})`)) no++;
+    const { player } = this.createPlayer(`CPU${no}(${label})`, false, level);
+    room.players.push(player);
+    return { ok: true, value: player };
+  }
+
+  /** hostのみ・lobby中のみ。CPUを外す。 */
+  removeCpu(room: Room, requestingPlayerId: string, cpuPlayerId: unknown): StoreResult<null> {
+    const check = this.checkHostInLobby(room, requestingPlayerId);
+    if (!check.ok) {
+      return check;
+    }
+    const target = room.players.find((p) => p.id === cpuPlayerId);
+    if (target === undefined || target.cpuLevel === null) {
+      return fail('NOT_CPU', 'そのCPUは見つかりません');
+    }
+    room.players = room.players.filter((p) => p.id !== target.id);
+    return { ok: true, value: null };
+  }
+
+  private checkHostInLobby(room: Room, requestingPlayerId: string): StoreResult<null> {
+    if (room.status !== 'lobby') {
+      return fail('INVALID_PHASE', 'ゲーム中はCPUを変更できません');
+    }
+    const requester = room.players.find((p) => p.id === requestingPlayerId);
+    if (requester === undefined || !requester.isHost) {
+      return fail('NOT_HOST', 'ホストのみCPUを変更できます');
+    }
+    return { ok: true, value: null };
+  }
+
   /** 明示的な退出(lobby)。再接続の余地なくプレイヤーを削除する。ゲーム開始後はここを呼ばない。 */
   leave(room: Room, player: RoomPlayer): void {
     if (player.socketId !== null) {
@@ -238,13 +288,14 @@ export class RoomStore {
 
     room.players = room.players.filter((p) => p.id !== player.id);
 
-    if (room.players.length === 0) {
+    // CPUだけが残ったルームは誰も遊べないので消す。
+    if (room.players.every((p) => p.cpuLevel !== null)) {
       this.rooms.delete(room.code);
       return;
     }
 
     if (player.isHost) {
-      const next = room.players[0];
+      const next = room.players.find((p) => p.cpuLevel === null);
       if (next !== undefined) {
         next.isHost = true;
       }
@@ -262,7 +313,8 @@ export class RoomStore {
         id: p.id,
         name: p.name,
         isHost: p.isHost,
-        connected: p.socketId !== null,
+        connected: isPresent(p),
+        cpuLevel: p.cpuLevel,
       })),
       minPlayers: MIN_PLAYERS,
       maxPlayers: MAX_PLAYERS,
@@ -283,7 +335,7 @@ export class RoomStore {
     return total;
   }
 
-  private createPlayer(name: string, isHost: boolean): { player: RoomPlayer; rawToken: string } {
+  private createPlayer(name: string, isHost: boolean, cpuLevel: CpuLevel | null = null): { player: RoomPlayer; rawToken: string } {
     const rawToken = randomBytes(24).toString('base64url');
     const player: RoomPlayer = {
       id: randomUUID(),
@@ -291,6 +343,7 @@ export class RoomStore {
       isHost,
       reconnectTokenHash: hashReconnectToken(rawToken),
       socketId: null,
+      cpuLevel,
     };
     return { player, rawToken };
   }
