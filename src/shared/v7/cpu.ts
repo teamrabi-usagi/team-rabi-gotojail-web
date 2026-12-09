@@ -7,12 +7,12 @@
  * - normal: 期待値で判断。次の1枚でアウトになる確率 ≒ (残りアウト/残り枚数) × (すでにめくった種類の残り枚数 / 見えていないアウトの枚数)。
  *   見えている札(他の人の手札・自分のめくった札)から種類ごとの残りを数える(捨て札は裏向きなので使わない)。
  *   それ×今の仮の減刑 と 次が減刑の確率×減刑の平均年数 を比べる。鍵は1ラウンド目のダイスの前に1個。
- * - hard: normal の判断に看守の分(次の1枚に+1年)も入れる。鍵は3人戦なら2個、それ以外は1個。最後のダイスの前にまだ手錠なら1個買い足す。
+ * - hard: normal の判断に看守の分(次の1枚が減刑かペアでないアウトなら+1年)も入れる。鍵は3人戦なら2個、それ以外は1個。最後のダイスの前にまだ手錠なら1個買い足す。
  */
 
 import type { Rng } from '../types.js';
 import type { CpuLevel } from '../cpu/cpuPlayer.js';
-import { firstFreeFace, V7_OUT_TYPE_COUNT, V7_OUTS_PER_TYPE, V7_TOTAL_ROUNDS, type V7PlayMode } from './engine.js';
+import { firstFreeFace, V7_GUARD_BONUS, V7_OUT_TYPE_COUNT, V7_OUTS_PER_TYPE, V7_TOTAL_ROUNDS, type V7PlayMode } from './engine.js';
 import type { V7PlayerView, V7View } from './view.js';
 
 export type V7CpuAction =
@@ -83,7 +83,7 @@ export function pairChanceGivenOut(view: V7View, me: V7PlayerView): number {
   return [...mine].reduce((a, t) => a + (unknown[t] ?? 0), 0) / pool;
 }
 
-/** もう1枚めくる方が得か(期待値)。withGuard=trueなら看守(次の1枚に+1年)も見込む。 */
+/** もう1枚めくる方が得か(期待値)。withGuard=trueなら看守(次の1枚が減刑かペアでないアウトなら+1年)も見込む。 */
 export function shouldFlipByExpectation(view: V7View, me: V7PlayerView, withGuard: boolean): boolean {
   const r = remainingComposition(me);
   if (r.total === 0) return false;
@@ -95,7 +95,8 @@ export function shouldFlipByExpectation(view: V7View, me: V7PlayerView, withGuar
   let gain = pRelief * avg;
   if (withGuard && r.guards > 0 && r.total > 1) {
     const rest = r.total - 1;
-    const guardValue = (r.reliefYears.length / rest) * (avg + 1) - (r.outs / rest) * pair * me.pending;
+    const guardValue =
+      (r.reliefYears.length / rest) * (avg + 1) + (r.outs / rest) * ((1 - pair) * V7_GUARD_BONUS - pair * me.pending);
     gain += (r.guards / r.total) * guardValue;
   }
   return gain > loss;

@@ -180,14 +180,29 @@ describe('ver7 flipping', () => {
     expect(stopV7(s, 'a', 1).ok).toBe(true);
   });
 
-  it('an out right after the guard counts as a normal out', () => {
+  it('an out right after the guard that does not pair adds +1 year to the pending relief', () => {
     const s = newGame();
     setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
     flipCardV7(s, 'a', 4, 1);
     flipCardV7(s, 'a', 0, 1);
     expect(player(s, 'a').outs).toBe(1);
-    expect(player(s, 'a').pending).toBe(0);
+    expect(player(s, 'a').pending).toBe(1);
     expect(player(s, 'a').status).toBe('playing');
+    expect(player(s, 'a').forcedFlip).toBe(false);
+  });
+
+  it('the +1 year from a guard and a non-pair out is lost if the player busts later', () => {
+    const s = newGame();
+    setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
+    flipCardV7(s, 'a', 1, 1);
+    flipCardV7(s, 'a', 4, 1);
+    flipCardV7(s, 'a', 2, 1);
+    expect(player(s, 'a').pending).toBe(2);
+    flipCardV7(s, 'a', 0, 1);
+    expect(player(s, 'a').pending).toBe(2);
+    flipCardV7(s, 'a', 5, 1);
+    expect(player(s, 'a').status).toBe('out');
+    expect(player(s, 'a').pending).toBe(0);
   });
 
   it('a forced flip after the guard that pairs an already-flipped out type is an out', () => {

@@ -22,7 +22,7 @@ export const V7_BASE_OUTS = 4;
 /** OKの目を1つ増やすのに払う刑期(年)。未払いとして記録し、ゲーム終了時に刑期へ足す。 */
 export const V7_KEY_COST = 2;
 export const V7_DIE_FACES = 12;
-/** 看守カードの次にめくった減刑カードに足す年数。 */
+/** 看守カードの次にめくった1枚が減刑か、ペアにならないアウトなら、仮の減刑に足す年数。 */
 export const V7_GUARD_BONUS = 1;
 /** アウトの種類(index = V7Card の art)。同じ種類を2枚めくったらアウト。 */
 export const V7_OUT_TYPE_NAMES = ['看守', '警報', '番犬', 'サーチライト', '鉄格子'] as const;
@@ -379,6 +379,7 @@ function notYourTurn(state: GameStateV7, playerId: string): boolean {
 /**
  * 自分の手札のindex番目をめくる。手番順なら自分の手番だけ(1枚めくったら次の人へ)。
  * 看守の直後はやめられず、続けて1枚めくる(手番順でも同じ手番の中で)。
+ * その1枚が減刑か、ペアにならないアウトなら仮の減刑に+1年(後でアウトになれば消える)。
  */
 export function flipCardV7(state: GameStateV7, playerId: string, index: number, now: number): V7FlipResult {
   if (state.phase !== 'round_active') return fail('INVALID_PHASE', 'めくれるフェーズではありません');
@@ -407,6 +408,8 @@ export function flipCardV7(state: GameStateV7, playerId: string, index: number, 
     if (pair) {
       p.status = 'out';
       p.pending = 0;
+    } else if (wasForced) {
+      p.pending += V7_GUARD_BONUS;
     }
   } else {
     p.forcedFlip = true;

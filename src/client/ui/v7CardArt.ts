@@ -91,8 +91,8 @@ function guardArt(): string {
     ${openClose()}
     ${guardRabbit(15, 13, 30)}
     ${title('看守', 9.5, 59.5)}
-    ${caption('次の1枚は必ずめくる', 64.5, 2.9)}
-    ${caption('減刑なら +1年', 68.6, 2.9)}
+    ${caption('次の1枚を必ずめくる', 64.5, 2.9)}
+    ${caption('アウトのペアでなければ+1年', 68.6, 2.9)}
   `;
 }
 
