@@ -38,10 +38,11 @@ export function isV7PlayMode(value: unknown): value is V7PlayMode {
 }
 
 /**
- * 手番順のとき、各ラウンドの最初の手番を誰にするか(オーナー未確定の仮置き。ここ1か所で変える)。
- * leastTotalRelief: 累計の減刑が一番少ない人 / mostTotalRelief: 一番多い人 / prisonerOne: 囚人1番。同点は囚人番号の小さい人。
+ * 手番順のとき、各ラウンドの最初の手番を誰にするか(ここ1か所で変える)。
+ * rotateByRound: ラウンドごとに順々に交代(1Rは囚人1番、2Rは2番…人数を超えたら1番に戻る) / prisonerOne: 毎ラウンド囚人1番。
+ * その人が飛ばす対象(やめた・アウト等)なら、次の囚人番号へ。
  */
-export const V7_FIRST_TURN_RULE: 'leastTotalRelief' | 'mostTotalRelief' | 'prisonerOne' = 'leastTotalRelief';
+export const V7_FIRST_TURN_RULE: 'rotateByRound' | 'prisonerOne' = 'rotateByRound';
 
 /** out の art はアウトの種類(0〜4、V7_OUT_TYPE_NAMES の index)。 */
 export type V7Card =
@@ -297,14 +298,17 @@ function playersByPrisonerNumber(state: GameStateV7): V7PlayerState[] {
   return playersInOrder(state).sort((a, b) => a.prisonerNumber - b.prisonerNumber);
 }
 
-/** 手番順のとき、ラウンドの最初の手番の人(V7_FIRST_TURN_RULE。同点は囚人番号の小さい人)。 */
+/** 手番順のとき、ラウンドの最初の手番の人(V7_FIRST_TURN_RULE)。飛ばす対象なら次の囚人番号へ。誰もいなければnull。 */
 export function firstTurnPlayerId(state: GameStateV7): string | null {
+  const order = playersByPrisonerNumber(state);
+  if (order.length === 0) return null;
   const rule: string = V7_FIRST_TURN_RULE;
-  const key = (p: V7PlayerState): number =>
-    rule === 'leastTotalRelief' ? p.totalRelief : rule === 'mostTotalRelief' ? -p.totalRelief : 0;
-  let best: V7PlayerState | undefined;
-  for (const p of playersByPrisonerNumber(state)) if (best === undefined || key(p) < key(best)) best = p;
-  return best?.playerId ?? null;
+  const start = rule === 'rotateByRound' ? (Math.max(1, state.roundNo) - 1) % order.length : 0;
+  for (let k = 0; k < order.length; k++) {
+    const p = order[(start + k) % order.length] as V7PlayerState;
+    if (p.status === 'playing') return p.playerId;
+  }
+  return null;
 }
 
 /** めくる減刑がもう残っていない(めくっても得がない)。 */

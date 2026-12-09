@@ -88,19 +88,30 @@ describe('ver7 shared out deck', () => {
 });
 
 describe('ver7 turn order', () => {
-  it('starts with no hourglass and the player with the least total relief (ties: lowest prisoner number)', () => {
+  it('starts with no hourglass; the first turn rotates by round (1R: No.1, 2R: No.2, ... wrapping to No.1)', () => {
     const s = createGameStateV7(ids, seededRng(1), 0);
     expect(s.playMode).toBe('turn');
     expect(s.roundEndsAt).toBeNull();
-    expect(s.currentTurnId).toBe('a');
-    player(s, 'a').totalRelief = 5;
-    player(s, 'b').totalRelief = 2;
-    player(s, 'c').totalRelief = 2;
+    const starters = [s.currentTurnId];
+    for (let r = 2; r <= 4; r++) {
+      s.phase = 'round_end';
+      startRoundV7(s, seededRng(r), 0);
+      starters.push(s.currentTurnId);
+    }
+    expect(starters).toEqual(['a', 'b', 'c', 'a']);
+
+    const five = createGameStateV7(['p1', 'p2', 'p3', 'p4', 'p5'], seededRng(1), 0);
+    five.roundNo = 4;
+    expect(firstTurnPlayerId(five)).toBe('p4');
+  });
+
+  it('skips the rotating starter when they cannot play, moving on to the next prisoner number', () => {
+    const s = createGameStateV7(ids, seededRng(1), 0);
+    s.roundNo = 3;
+    player(s, 'c').status = 'stopped';
+    expect(firstTurnPlayerId(s)).toBe('a');
+    player(s, 'a').status = 'out';
     expect(firstTurnPlayerId(s)).toBe('b');
-    player(s, 'b').totalRelief = 3;
-    s.phase = 'round_end';
-    startRoundV7(s, seededRng(2), 0);
-    expect(s.currentTurnId).toBe('c');
   });
 
   it('goes one card at a time in prisoner order, rejects moves out of turn, and skips stopped / out players', () => {
