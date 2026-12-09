@@ -23,11 +23,13 @@ function reliefArt(years: number): string {
   `;
 }
 
-/** アウトの絵(見た目だけ)。 */
-const OUT_ICONS: readonly { readonly label: string; readonly svg: string }[] = [
-  { label: '看守', svg: guardRabbit(16, 14, 28) },
+/** アウトの絵。種類ごとに帯の色を変え、小さい表示でも種類名で見分けられるようにする。 */
+const OUT_ICONS: readonly { readonly label: string; readonly band: string; readonly ink: string; readonly svg: string }[] = [
+  { label: '看守', band: '#2f6fb5', ink: '#ffffff', svg: guardRabbit(16, 14, 28) },
   {
     label: '警報',
+    band: '#e07b00',
+    ink: '#ffffff',
     svg: `<g stroke="${INK}" stroke-width="1.3" stroke-linejoin="round">
       <path d="M20 44 V34 a10 10 0 0 1 20 0 V44 Z" fill="#e5533d"/>
       <rect x="16" y="44" width="28" height="5" rx="1.5" fill="#3a3340"/>
@@ -37,6 +39,8 @@ const OUT_ICONS: readonly { readonly label: string; readonly svg: string }[] = [
   },
   {
     label: '番犬',
+    band: '#7a4a2a',
+    ink: '#ffffff',
     svg: `<g stroke="${INK}" stroke-width="1.3" stroke-linejoin="round">
       <path d="M17 22 L14 36 L21 33 Z M43 22 L46 36 L39 33 Z" fill="#8a5a3c"/>
       <circle cx="30" cy="33" r="12" fill="#c58a5c"/>
@@ -49,6 +53,8 @@ const OUT_ICONS: readonly { readonly label: string; readonly svg: string }[] = [
   },
   {
     label: 'サーチライト',
+    band: '#ffd84a',
+    ink: INK,
     svg: `<g stroke="${INK}" stroke-width="1.3" stroke-linejoin="round">
       <path d="M26 24 L6 50 H30 Z" fill="#fff6b0" stroke="none" opacity="0.9"/>
       <rect x="28" y="16" width="16" height="12" rx="3" transform="rotate(-35 36 22)" fill="#4a4452"/>
@@ -58,6 +64,8 @@ const OUT_ICONS: readonly { readonly label: string; readonly svg: string }[] = [
   },
   {
     label: '鉄格子',
+    band: '#4a4452',
+    ink: '#ffffff',
     svg: `<g stroke="${INK}" stroke-width="1.3">
       <rect x="14" y="16" width="32" height="32" rx="2" fill="#4a4452"/>
       <path d="M20 16 V48 M26 16 V48 M32 16 V48 M38 16 V48 M14 24 H46 M14 40 H46" stroke="#cfcfd8" stroke-width="2.2"/>
@@ -71,8 +79,9 @@ function outArt(art: number): string {
     ${frame(FILL.out)}
     ${openClose()}
     ${icon.svg}
-    ${title('アウト', 9.5, 61)}
-    ${caption(`${icon.label}に見つかった!`)}
+    ${title('アウト', 7.5, 58)}
+    <rect x="5" y="60.5" width="50" height="10.5" rx="3" fill="${icon.band}" stroke="${INK}" stroke-width="0.8"/>
+    <text x="30" y="68.4" text-anchor="middle" font-size="${icon.label.length > 3 ? 6.4 : 8}" fill="${icon.ink}" ${DELA}>${icon.label}</text>
   `;
 }
 

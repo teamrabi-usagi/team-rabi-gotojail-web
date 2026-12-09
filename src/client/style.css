@@ -1005,12 +1005,34 @@ button.secondary {
 }
 
 .v7-card-pos {
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   color: #c9b8a2;
 }
 
 .v7-card {
   position: relative;
+}
+
+/* ver7 の手札は大きく表示する。自分の手札が一番大きく、他の人は少し小さめで折り返す。
+   幅は画面幅に合わせて縮むので、スマホ幅でも横スクロールは出ない。 */
+.v7-cards .v7-card.hand-card {
+  min-width: 0;
+  width: clamp(54px, 15vw, 96px);
+  height: auto;
+  aspect-ratio: 60 / 84;
+  border-radius: 8px;
+}
+
+.v7-seat:not(.v7-seat--you) .v7-cards {
+  gap: 4px;
+}
+
+.v7-seat:not(.v7-seat--you) .v7-cards .v7-card.hand-card {
+  width: clamp(46px, 11.5vw, 76px);
+}
+
+.v7-seat:not(.v7-seat--you) .v7-card-pos {
+  font-size: 0.65rem;
 }
 
 .v7-card--flipped {
@@ -1033,8 +1055,9 @@ button.secondary {
   background: var(--color-accent);
   color: #1b1410;
   border-radius: 999px;
-  font-size: 0.6rem;
-  min-width: 14px;
+  font-size: 0.75rem;
+  min-width: 18px;
+  line-height: 18px;
   text-align: center;
   font-weight: bold;
 }
