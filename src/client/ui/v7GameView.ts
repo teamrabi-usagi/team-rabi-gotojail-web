@@ -8,7 +8,8 @@
  * - game_end: 結果発表(刑期+未払い=最終の刑期)と「次のゲームへ」。
  */
 
-import { V7_OUT_TYPE_NAMES, type V7Card } from '../../shared/v7/engine.js';
+import type { V7Card } from '../../shared/v7/engine.js';
+import { flippedOutsText, outsBreakdownText } from '../../shared/v7/labels.js';
 import type { V7PlayerView, V7View } from '../../shared/v7/view.js';
 import { v7CardArtSvg } from './v7CardArt.js';
 import { buildReadyPanel } from './readyPanel.js';
@@ -44,16 +45,12 @@ function who(view: V7View, ctx: V7Context, playerId: string): string {
   return playerId === view.viewerPlayerId ? 'あなた' : (ctx.names.get(playerId) ?? '(不明なプレイヤー)');
 }
 
-function outTypeName(art: number): string {
-  return V7_OUT_TYPE_NAMES[art] ?? '?';
-}
-
-/** めくったアウトの種類(めくった順)。 */
-function flippedOutNames(p: V7PlayerView): string[] {
-  return p.flipOrder.flatMap((i) => {
-    const c = p.cards[i];
-    return c !== undefined && !c.hidden && c.card.kind === 'out' ? [outTypeName(c.card.art)] : [];
-  });
+/** 本人にも見えている(めくった)札だけから「めくったアウト：…」を作る。 */
+function seatFlippedOutsText(p: V7PlayerView): string {
+  return flippedOutsText(
+    p.cards.map((c) => (c.hidden ? null : c.card)),
+    p.flipOrder,
+  );
 }
 
 function isMyTurn(view: V7View): boolean {
@@ -63,13 +60,13 @@ function isMyTurn(view: V7View): boolean {
 function statusText(view: V7View, p: V7PlayerView): string {
   switch (p.status) {
     case 'out':
-      return `💥アウト(同じ種類が2枚。減刑0)`;
+      return `💥アウト(同じ種類が2枚。減刑0) / ${seatFlippedOutsText(p)}`;
     case 'stopped':
       return `✋やめた(減刑${p.pending}年)`;
     case 'timeout':
       return `⌛時間切れ(減刑${p.pending}年)`;
     case 'playing':
-      return `仮の減刑 ${p.pending}年 / めくったアウト: ${flippedOutNames(p).join('・') || 'なし'}${p.forcedFlip ? ' 👮看守!次の1枚を必ずめくる' : ''}`;
+      return `仮の減刑 ${p.pending}年 / ${seatFlippedOutsText(p)}${p.forcedFlip ? ' 👮看守!次の1枚を必ずめくる' : ''}`;
   }
 }
 
@@ -129,7 +126,7 @@ function renderSeat(view: V7View, ctx: V7Context, p: V7PlayerView, callbacks: V7
   seat.appendChild(el('div', 'v7-seat-line', statusText(view, p)));
   const comp = p.composition;
   seat.appendChild(
-    el('div', 'v7-seat-line v7-seat-comp', `手札: 減刑${comp.reliefYears.join('・')}年 / 看守${comp.guards}枚 / アウト${comp.outs}枚${isSelf ? '(種類は見えない)' : ''}`),
+    el('div', 'v7-seat-line v7-seat-comp', `手札: 減刑${comp.reliefYears.join('・')}年 / 看守${comp.guards}枚 / ${outsBreakdownText(comp.outs)}${isSelf ? '(種類は見えない)' : ''}`),
   );
   seat.appendChild(renderCards(view, p, callbacks));
   return seat;
@@ -274,7 +271,8 @@ function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
     if (p === undefined) continue;
     const box = el('div', 'judge-player-hand');
     const result =
-      row.status === 'out' ? `💥同じ種類のアウト2枚 → 減刑0` : `減刑${row.relief}年(アウト${row.outs}枚)${row.status === 'timeout' ? ' ⌛時間切れ' : ''}`;
+      (row.status === 'out' ? `💥同じ種類のアウト2枚 → 減刑0` : `減刑${row.relief}年${row.status === 'timeout' ? ' ⌛時間切れ' : ''}`) +
+      ` / ${flippedOutsText(row.hand, row.flipOrder)}`;
     box.appendChild(el('div', 'judge-player-name', `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}: ${result} 刑期 ${row.sentenceBefore} → ${row.sentenceAfter}年`));
     const cards = el('div', 'judge-cards');
     row.hand.forEach((c, i) => {
