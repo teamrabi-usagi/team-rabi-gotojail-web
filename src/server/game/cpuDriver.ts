@@ -75,7 +75,8 @@ export function startCpuDriver(
       return;
     }
     if (slot.plan === null || slot.plan.type !== action.type) {
-      slot.plan = { type: action.type, dueAt: now() + delayMs(action, rng) };
+      const wait = options.delayMs !== undefined ? options.delayMs(action, rng) : v7CpuActionDelayMs(action, rng, state.playMode);
+      slot.plan = { type: action.type, dueAt: now() + wait };
     }
     if (now() < slot.plan.dueAt) {
       return;

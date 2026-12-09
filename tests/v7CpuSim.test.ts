@@ -10,6 +10,7 @@ import {
   stopV7,
   V7_TOTAL_ROUNDS,
   type GameStateV7,
+  type V7PlayMode,
 } from '../src/shared/v7/engine.js';
 import { createV7CpuMemory, decideV7CpuAction, type V7CpuAction, type V7CpuMemory } from '../src/shared/v7/cpu.js';
 import { toV7View } from '../src/shared/v7/view.js';
@@ -21,11 +22,11 @@ import { seededRng } from './rng.js';
 
 const MS_PER_ACTION = 1600;
 
-function playV7CpuGame(levels: readonly CpuLevel[], rng: Rng): GameStateV7 {
+function playV7CpuGame(levels: readonly CpuLevel[], rng: Rng, mode: V7PlayMode = 'turn'): GameStateV7 {
   const ids = levels.map((_, i) => `cpu${i}`);
   const memories = new Map<string, V7CpuMemory>(ids.map((id) => [id, createV7CpuMemory()]));
   let now = 0;
-  const state = createGameStateV7(ids, rng, now);
+  const state = createGameStateV7(ids, rng, now, mode);
   for (let actions = 0; state.phase !== 'game_end'; actions++) {
     if (actions > 3000) throw new Error(`stalled: phase ${state.phase}, round ${state.roundNo}`);
     now += MS_PER_ACTION;
@@ -70,16 +71,18 @@ function playV7CpuGame(levels: readonly CpuLevel[], rng: Rng): GameStateV7 {
 const LEVELS: readonly CpuLevel[] = ['easy', 'normal', 'hard'];
 
 describe('ver7 CPU games run to the end', () => {
-  for (let n = 2; n <= 6; n++) {
-    it(`${n} players`, () => {
-      for (let seed = 1; seed <= 15; seed++) {
-        const levels = Array.from({ length: n }, (_, i) => LEVELS[(i + seed) % 3] as CpuLevel);
-        const state = playV7CpuGame(levels, seededRng(seed * 31 + n));
-        expect(state.phase).toBe('game_end');
-        expect(state.winnerIds!.length).toBeGreaterThan(0);
-        expect(state.roundNo).toBeLessThanOrEqual(V7_TOTAL_ROUNDS);
-      }
-    });
+  for (const mode of ['turn', 'simultaneous'] as const) {
+    for (let n = 2; n <= 6; n++) {
+      it(`${n} players (${mode})`, () => {
+        for (let seed = 1; seed <= 15; seed++) {
+          const levels = Array.from({ length: n }, (_, i) => LEVELS[(i + seed) % 3] as CpuLevel);
+          const state = playV7CpuGame(levels, seededRng(seed * 31 + n), mode);
+          expect(state.phase).toBe('game_end');
+          expect(state.winnerIds!.length).toBeGreaterThan(0);
+          expect(state.roundNo).toBeLessThanOrEqual(V7_TOTAL_ROUNDS);
+        }
+      });
+    }
   }
 
   it('normal buys one key before the first dice; hard buys two in a 3-player game', () => {
@@ -97,16 +100,20 @@ describe('ver7 through the GameManager', () => {
     const { room, player: host } = created.value;
     store.addCpu(room, host.id, 'normal');
     store.addCpu(room, host.id, 'hard');
-    expect(store.toPublicRoomState(room).rulesVersion).toBe(6);
-    expect(store.setRulesVersion(room, host.id, 7).ok).toBe(true);
     expect(store.toPublicRoomState(room).rulesVersion).toBe(7);
+    expect(store.toPublicRoomState(room).v7Mode).toBe('turn');
+    expect(store.setRulesVersion(room, host.id, 6).ok).toBe(true);
+    expect(store.setRulesVersion(room, host.id, 7).ok).toBe(true);
+    expect(store.setV7Mode(room, host.id, 'simultaneous').ok).toBe(true);
+    expect(store.setV7Mode(room, host.id, 'turn').ok).toBe(true);
 
     const gm = new GameManager(seededRng(9));
     expect(gm.startGame(room, host.id).ok).toBe(true);
     expect(gm.getGame(room.code)).toBeUndefined();
     const v7 = gm.getV7Game(room.code)!;
     expect(v7.rulesVersion).toBe(7);
-    expect(gm.flipCardV7(room, host.id, 0).ok).toBe(true);
+    expect(v7.playMode).toBe('turn');
+    expect(gm.flipCardV7(room, v7.currentTurnId!, 0).ok).toBe(true);
     expect(store.setRulesVersion(room, host.id, 6).ok).toBe(false);
   });
 });

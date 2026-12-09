@@ -28,6 +28,7 @@ import { isCpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import { toPublicGameState } from '../../shared/game/publicState.js';
 import { toHandsView } from '../../shared/game/handsView.js';
 import { toV7View } from '../../shared/v7/view.js';
+import { isV7PlayMode } from '../../shared/v7/engine.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -154,6 +155,25 @@ export function registerSocketHandlers(
         return;
       }
       const result = store.setRulesVersion(binding.room, binding.player.id, version);
+      if (!result.ok) {
+        socket.emit('room:error', { code: result.code, message: result.message });
+        return;
+      }
+      await broadcastRoomState(io, store, persist, binding.room);
+    });
+
+    socket.on('room:setV7Mode', async (payload) => {
+      const binding = store.getBySocket(socket.id);
+      if (binding === null) {
+        socket.emit('room:error', NOT_IN_ROOM_ERROR);
+        return;
+      }
+      const mode = payload?.mode;
+      if (!isV7PlayMode(mode)) {
+        socket.emit('room:error', { code: 'INVALID_MODE', message: '進め方が不正です' });
+        return;
+      }
+      const result = store.setV7Mode(binding.room, binding.player.id, mode);
       if (!result.ok) {
         socket.emit('room:error', { code: result.code, message: result.message });
         return;

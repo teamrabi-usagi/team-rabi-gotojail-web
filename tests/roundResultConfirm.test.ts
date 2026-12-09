@@ -15,6 +15,7 @@ function setupRoom(n: number, seed: number): { room: Room; gameManager: GameMana
   const created = store.createRoom('P0');
   if (!created.ok) throw new Error('unreachable');
   const room = created.value.room;
+  room.rulesVersion = 6;
   for (let i = 1; i < n; i++) {
     if (!store.joinRoom(room.code, `P${i}`).ok) throw new Error('unreachable');
   }

@@ -2,9 +2,11 @@
  * ver7(インカの黄金風)のルール層。GameStateV7を直接書き換える関数群(純粋TS、DOM非依存)。
  * 典拠: Notion ver7-draft。ver6(src/shared/game/*)とは状態も関数も共有しない。
  *
- * 流れ: round_active(全員同時にめくる) → dice(手錠が付いている人がダイスを振る) → round_end(全員が読んだら次へ)
+ * 流れ: round_active(手番順に1枚ずつ、または全員同時にめくる) → dice(手錠が付いている人がダイスを振る) → round_end(全員が読んだら次へ)
  *       → 次のラウンド / game_end。誰かが刑期0年で手錠も外れていれば、dice を飛ばして round_end の後に game_end。
- * 各ラウンドの終わりに累計の減刑が一番多い人(同点は全員、0年は対象外)はアウトを1枚もらい、以後のラウンドの手札にずっと入る。
+ * アウトは5種類×6枚の共通の山。毎ラウンドの始めにシャッフルして各自に4枚(+もらった枚数)配り、余りはそのラウンドの捨て札として公開。
+ * そのラウンドにすでにめくった種類のアウトをもう1枚めくったらアウト(減刑0)。違う種類ならセーフ。
+ * 各ラウンドの終わりに累計の減刑が一番多い人(同点は全員、0年は対象外)はアウトを1枚もらい、以後のラウンドの配る枚数にずっと足す。
  * 鍵(OKの目)の代金は買った瞬間には刑期へ足さず「未払い」に貯め、game_end に入るときにまとめて刑期へ足す。
  */
 
@@ -15,17 +17,33 @@ export const V7_RULES_VERSION = 7;
 export const V7_TOTAL_ROUNDS = 4;
 export const V7_STARTING_SENTENCE = 40;
 export const V7_ROUND_TIMER_SECONDS = 300;
-export const V7_BASE_OUTS = 3;
-/** アウトをこの枚数めくったら、そのラウンドの仮の減刑は0になって終わり。 */
-export const V7_OUTS_TO_BUST = 3;
+/** 毎ラウンド各自に配るアウトの基本枚数(累計の減刑トップでもらった枚数を足す)。 */
+export const V7_BASE_OUTS = 4;
 /** OKの目を1つ増やすのに払う刑期(年)。未払いとして記録し、ゲーム終了時に刑期へ足す。 */
 export const V7_KEY_COST = 2;
 export const V7_DIE_FACES = 12;
 /** 看守カードの次にめくった減刑カードに足す年数。 */
 export const V7_GUARD_BONUS = 1;
-/** アウトの絵の種類(看守・警報・番犬・サーチライト・鉄格子)。ルール上はすべて同じアウト。 */
-export const V7_OUT_ART_COUNT = 5;
+/** アウトの種類(index = V7Card の art)。同じ種類を2枚めくったらアウト。 */
+export const V7_OUT_TYPE_NAMES = ['看守', '警報', '番犬', 'サーチライト', '鉄格子'] as const;
+export const V7_OUT_TYPE_COUNT = V7_OUT_TYPE_NAMES.length;
+/** 共通のアウトの山の1種類あたりの枚数(人数に関係なく 5種類×6枚=30枚)。 */
+export const V7_OUTS_PER_TYPE = 6;
 
+/** 進め方。turn: 囚人番号の順に1人1枚ずつ(砂時計なし) / simultaneous: 全員同時(砂時計あり)。 */
+export type V7PlayMode = 'turn' | 'simultaneous';
+export const V7_DEFAULT_PLAY_MODE: V7PlayMode = 'turn';
+export function isV7PlayMode(value: unknown): value is V7PlayMode {
+  return value === 'turn' || value === 'simultaneous';
+}
+
+/**
+ * 手番順のとき、各ラウンドの最初の手番を誰にするか(オーナー未確定の仮置き。ここ1か所で変える)。
+ * leastTotalRelief: 累計の減刑が一番少ない人 / mostTotalRelief: 一番多い人 / prisonerOne: 囚人1番。同点は囚人番号の小さい人。
+ */
+export const V7_FIRST_TURN_RULE: 'leastTotalRelief' | 'mostTotalRelief' | 'prisonerOne' = 'leastTotalRelief';
+
+/** out の art はアウトの種類(0〜4、V7_OUT_TYPE_NAMES の index)。 */
 export type V7Card =
   | { readonly kind: 'relief'; readonly years: number }
   | { readonly kind: 'out'; readonly art: number }
@@ -33,10 +51,10 @@ export type V7Card =
 
 export type V7Phase = 'round_active' | 'dice' | 'round_end' | 'game_end';
 
-/** playing: まだめくれる / stopped: やめた(手札を使い切った場合も) / out: アウト3枚 / timeout: 時間切れで確定。 */
+/** playing: まだめくれる / stopped: やめた(めくる減刑が残っていない場合も) / out: 同じ種類のアウト2枚 / timeout: 時間切れで確定。 */
 export type V7Status = 'playing' | 'stopped' | 'out' | 'timeout';
 
-/** 手札の中身の内訳(本人も知っている。並びだけが分からない)。 */
+/** 手札の中身の内訳(本人も知っている。並びと、アウトの種類は分からない)。 */
 export interface V7Composition {
   readonly reliefYears: readonly number[];
   readonly outs: number;
@@ -63,7 +81,7 @@ export interface V7PlayerState {
   keysBought: number;
   /** これまでのラウンドで確定した減刑の合計(表示用)。 */
   totalRelief: number;
-  /** ラウンドの終わりに累計の減刑トップでもらったアウトの枚数。以後のラウンドの手札に毎回入る(基本の3枚に足す)。 */
+  /** ラウンドの終わりに累計の減刑トップでもらったアウトの枚数。以後のラウンドの配る枚数に毎回足す(基本の4枚に足す)。 */
   extraOuts: number;
   reliefByRound: number[];
   hand: V7Card[];
@@ -119,6 +137,11 @@ export interface GameStateV7 {
   roundEndsAt: number | null;
   /** dice / round_end の間だけnullでない。 */
   lastRoundSummary: V7RoundSummary | null;
+  readonly playMode: V7PlayMode;
+  /** 手番順のときの、いまめくる人(round_active 以外や同時モードではnull)。 */
+  currentTurnId: string | null;
+  /** このラウンドで配り残ったアウトの種類ごとの枚数(全員に公開)。 */
+  discardOuts: number[];
   roundResultReadyIds: string[];
   nextGameReadyIds: string[];
   winnerIds: readonly string[] | null;
@@ -158,25 +181,63 @@ export function topTotalReliefIds(players: readonly { playerId: string; totalRel
   return players.filter((p) => p.totalRelief === max).map((p) => p.playerId);
 }
 
-/** 手札の内訳。減刑3枚(ラウンドごとの年数)+アウト(基本3枚+もらった枚数)+看守1枚。 */
-export function compositionFor(roundNo: number, extraOuts: number): V7Composition {
+/** 共通のアウトの山(5種類×6枚)を並べたもの(シャッフル前)。 */
+export function buildOutDeck(): number[] {
+  return Array.from({ length: V7_OUT_TYPE_COUNT * V7_OUTS_PER_TYPE }, (_, i) => Math.floor(i / V7_OUTS_PER_TYPE));
+}
+
+/**
+ * シャッフルした山(末尾から配る)から、各自に wanted 枚ずつ配る。基本の4枚を全員に配ってから、もらった分を1枚ずつ順に。
+ * 山が足りなければ配れるだけ。戻り値は各自のアウトの種類と、余り(種類ごとの枚数)。
+ */
+export function dealOuts(wanted: readonly number[], deck: number[]): { hands: number[][]; discard: number[] } {
+  const hands = wanted.map((): number[] => []);
+  const give = (i: number): void => {
+    const t = deck.pop();
+    if (t !== undefined) (hands[i] as number[]).push(t);
+  };
+  wanted.forEach((w, i) => {
+    for (let k = 0; k < Math.min(w, V7_BASE_OUTS); k++) give(i);
+  });
+  const extra = wanted.map((w) => Math.max(0, w - V7_BASE_OUTS));
+  while (deck.length > 0 && extra.some((e) => e > 0)) {
+    extra.forEach((e, i) => {
+      if (e <= 0) return;
+      extra[i] = e - 1;
+      give(i);
+    });
+  }
+  const discard = Array.from({ length: V7_OUT_TYPE_COUNT }, () => 0);
+  for (const t of deck) discard[t] = (discard[t] as number) + 1;
+  deck.length = 0;
+  return { hands, discard };
+}
+
+/** 手札の内訳。減刑3枚(ラウンドごとの年数)+配られたアウトの枚数+看守1枚。 */
+export function compositionFor(roundNo: number, outs: number): V7Composition {
   return {
     reliefYears: reliefYearsForRound(roundNo),
-    outs: V7_BASE_OUTS + extraOuts,
+    outs,
     guards: 1,
   };
 }
 
-export function buildHand(composition: V7Composition, rng: Rng): V7Card[] {
+/** 減刑・看守と、配られたアウト(種類)をまとめてシャッフルした手札。 */
+export function buildHand(composition: V7Composition, outTypes: readonly number[], rng: Rng): V7Card[] {
   const cards: V7Card[] = [
     ...composition.reliefYears.map((years): V7Card => ({ kind: 'relief', years })),
-    ...Array.from({ length: composition.outs }, (): V7Card => ({ kind: 'out', art: Math.floor(rng() * V7_OUT_ART_COUNT) })),
+    ...outTypes.map((art): V7Card => ({ kind: 'out', art })),
     ...Array.from({ length: composition.guards }, (): V7Card => ({ kind: 'guard' })),
   ];
   return shuffle(cards, rng);
 }
 
-export function createGameStateV7(playerIds: readonly string[], rng: Rng, now: number): GameStateV7 {
+export function createGameStateV7(
+  playerIds: readonly string[],
+  rng: Rng,
+  now: number,
+  playMode: V7PlayMode = V7_DEFAULT_PLAY_MODE,
+): GameStateV7 {
   if (!isPlayerCount(playerIds.length)) {
     throw new Error(`createGameStateV7(): ${playerIds.length} is not a valid player count (2-6)`);
   }
@@ -216,6 +277,9 @@ export function createGameStateV7(playerIds: readonly string[], rng: Rng, now: n
     roundTimerSeconds: V7_ROUND_TIMER_SECONDS,
     roundEndsAt: null,
     lastRoundSummary: null,
+    playMode,
+    currentTurnId: null,
+    discardOuts: Array.from({ length: V7_OUT_TYPE_COUNT }, () => 0),
     roundResultReadyIds: [],
     nextGameReadyIds: [],
     winnerIds: null,
@@ -228,15 +292,56 @@ function playersInOrder(state: GameStateV7): V7PlayerState[] {
   return state.playerOrder.map((id) => state.players[id] as V7PlayerState);
 }
 
-/** 次のラウンドの手札を配ってround_activeに入り、砂時計を動かし始める。 */
+/** 囚人番号の順(=時計回り)。 */
+function playersByPrisonerNumber(state: GameStateV7): V7PlayerState[] {
+  return playersInOrder(state).sort((a, b) => a.prisonerNumber - b.prisonerNumber);
+}
+
+/** 手番順のとき、ラウンドの最初の手番の人(V7_FIRST_TURN_RULE。同点は囚人番号の小さい人)。 */
+export function firstTurnPlayerId(state: GameStateV7): string | null {
+  const rule: string = V7_FIRST_TURN_RULE;
+  const key = (p: V7PlayerState): number =>
+    rule === 'leastTotalRelief' ? p.totalRelief : rule === 'mostTotalRelief' ? -p.totalRelief : 0;
+  let best: V7PlayerState | undefined;
+  for (const p of playersByPrisonerNumber(state)) if (best === undefined || key(p) < key(best)) best = p;
+  return best?.playerId ?? null;
+}
+
+/** めくる減刑がもう残っていない(めくっても得がない)。 */
+function noReliefLeft(p: V7PlayerState): boolean {
+  return p.hand.every((c, i) => c.kind !== 'relief' || p.flipped[i] === true);
+}
+
+/** 手番を次の人へ(囚人番号の順。やめた人・アウトの人は飛ばす)。誰も残っていなければnull。 */
+function advanceTurn(state: GameStateV7, fromId: string): void {
+  const order = playersByPrisonerNumber(state);
+  const at = order.findIndex((p) => p.playerId === fromId);
+  for (let k = 1; k <= order.length; k++) {
+    const p = order[(at + k) % order.length] as V7PlayerState;
+    if (p.status === 'playing') {
+      state.currentTurnId = p.playerId;
+      return;
+    }
+  }
+  state.currentTurnId = null;
+}
+
+/** 次のラウンドの手札を配ってround_activeに入る。同時モードは砂時計を動かし始め、手番順は最初の手番を決める。 */
 export function startRoundV7(state: GameStateV7, rng: Rng, now: number): void {
   state.roundNo += 1;
   state.phase = 'round_active';
   state.lastRoundSummary = null;
   state.roundResultReadyIds = [];
-  for (const p of playersInOrder(state)) {
-    p.composition = compositionFor(state.roundNo, p.extraOuts);
-    p.hand = buildHand(p.composition, rng);
+  const players = playersInOrder(state);
+  const { hands, discard } = dealOuts(
+    players.map((p) => V7_BASE_OUTS + p.extraOuts),
+    shuffle(buildOutDeck(), rng),
+  );
+  state.discardOuts = discard;
+  players.forEach((p, i) => {
+    const outTypes = hands[i] as number[];
+    p.composition = compositionFor(state.roundNo, outTypes.length);
+    p.hand = buildHand(p.composition, outTypes, rng);
     p.flipped = p.hand.map(() => false);
     p.flipOrder = [];
     p.pending = 0;
@@ -245,8 +350,14 @@ export function startRoundV7(state: GameStateV7, rng: Rng, now: number): void {
     p.status = 'playing';
     p.rolled = false;
     p.lastRoll = null;
+  });
+  if (state.playMode === 'turn') {
+    state.roundEndsAt = null;
+    state.currentTurnId = firstTurnPlayerId(state);
+  } else {
+    state.roundEndsAt = now + state.roundTimerSeconds * 1000;
+    state.currentTurnId = null;
   }
-  state.roundEndsAt = now + state.roundTimerSeconds * 1000;
 }
 
 function getPlayer(state: GameStateV7, playerId: string): V7PlayerState | undefined {
@@ -257,12 +368,20 @@ export type V7FlipResult =
   | { readonly ok: true; readonly card: V7Card; readonly roundEnded: boolean }
   | Failure;
 
-/** 自分の手札のindex番目をめくる。手番はない。看守の直後はやめられず、続けて1枚めくる。 */
+function notYourTurn(state: GameStateV7, playerId: string): boolean {
+  return state.playMode === 'turn' && state.currentTurnId !== playerId;
+}
+
+/**
+ * 自分の手札のindex番目をめくる。手番順なら自分の手番だけ(1枚めくったら次の人へ)。
+ * 看守の直後はやめられず、続けて1枚めくる(手番順でも同じ手番の中で)。
+ */
 export function flipCardV7(state: GameStateV7, playerId: string, index: number, now: number): V7FlipResult {
   if (state.phase !== 'round_active') return fail('INVALID_PHASE', 'めくれるフェーズではありません');
   const p = getPlayer(state, playerId);
   if (p === undefined) return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
   if (p.status !== 'playing') return fail('CANNOT_FLIP', 'このラウンドはもうめくれません');
+  if (notYourTurn(state, playerId)) return fail('NOT_YOUR_TURN', 'あなたの手番ではありません');
   if (!Number.isInteger(index) || index < 0 || index >= p.hand.length || p.flipped[index] === true) {
     return fail('INVALID_INDEX', 'そのカードはめくれません');
   }
@@ -275,8 +394,13 @@ export function flipCardV7(state: GameStateV7, playerId: string, index: number, 
   if (card.kind === 'relief') {
     p.pending += card.years + (wasForced ? V7_GUARD_BONUS : 0);
   } else if (card.kind === 'out') {
+    // そのラウンドにすでに同じ種類をめくっていたらアウト。
+    const pair = p.flipOrder.slice(0, -1).some((i) => {
+      const c = p.hand[i] as V7Card;
+      return c.kind === 'out' && c.art === card.art;
+    });
     p.outs += 1;
-    if (p.outs >= V7_OUTS_TO_BUST) {
+    if (pair) {
       p.status = 'out';
       p.pending = 0;
     }
@@ -284,10 +408,11 @@ export function flipCardV7(state: GameStateV7, playerId: string, index: number, 
     p.forcedFlip = true;
   }
 
-  if (p.status === 'playing' && p.flipped.every((f) => f)) {
+  if (p.status === 'playing' && noReliefLeft(p)) {
     p.forcedFlip = false;
     p.status = 'stopped';
   }
+  if (state.playMode === 'turn' && !(p.status === 'playing' && p.forcedFlip)) advanceTurn(state, playerId);
 
   const roundEnded = finishRoundIfReadyV7(state, now, false);
   return { ok: true, card, roundEnded };
@@ -299,8 +424,10 @@ export function stopV7(state: GameStateV7, playerId: string, now: number): { rea
   const p = getPlayer(state, playerId);
   if (p === undefined) return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
   if (p.status !== 'playing') return fail('CANNOT_STOP', 'このラウンドはもう終わっています');
+  if (notYourTurn(state, playerId)) return fail('NOT_YOUR_TURN', 'あなたの手番ではありません');
   if (p.forcedFlip) return fail('FORCED_FLIP', '看守カードの次の1枚は必ずめくります');
   p.status = 'stopped';
+  if (state.playMode === 'turn') advanceTurn(state, playerId);
   const roundEnded = finishRoundIfReadyV7(state, now, false);
   return { ok: true, roundEnded };
 }
@@ -359,7 +486,8 @@ export function finishRoundIfReadyV7(state: GameStateV7, now: number, timedOut: 
     return { ...row, gotOut };
   });
 
-  // 砂時計の持ち越し(ver6と同じ): 時間切れなら次は満タン、そうでなければ残り時間をそのまま。
+  state.currentTurnId = null;
+  // 砂時計の持ち越し(ver6と同じ): 時間切れなら次は満タン、そうでなければ残り時間をそのまま。手番順では使わない(残りは変わらない)。
   const remainingMs = state.roundEndsAt !== null ? Math.max(0, state.roundEndsAt - now) : state.roundTimerSeconds * 1000;
   state.roundTimerSeconds = timedOut ? V7_ROUND_TIMER_SECONDS : Math.ceil(remainingMs / 1000);
   state.roundEndsAt = null;

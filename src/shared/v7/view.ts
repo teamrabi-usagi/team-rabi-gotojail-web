@@ -1,18 +1,18 @@
 /**
  * ver7 の視点ごとのビュー(ソケットごとに個別送信する)。
- * 本人の未めくりの札だけ隠す(中身の内訳 composition は本人にも見える。並びだけが分からない)。
+ * 本人の未めくりの札だけ隠す(中身の内訳 composition は本人にも見える。並びとアウトの種類は分からない)。
  * 他の人の手札はすべて見える(ver6 の handsView と同じ考え方)。
  */
 
 import {
   V7_DIE_FACES,
   V7_KEY_COST,
-  V7_OUTS_TO_BUST,
   V7_TOTAL_ROUNDS,
   type GameStateV7,
   type V7Card,
   type V7Composition,
   type V7Phase,
+  type V7PlayMode,
   type V7PlayerState,
   type V7RoundSummary,
   type V7Status,
@@ -58,7 +58,11 @@ export interface V7View {
   readonly roundEndsAt: number | null;
   readonly keyCost: number;
   readonly dieFaces: number;
-  readonly outsToBust: number;
+  readonly playMode: V7PlayMode;
+  /** 手番順のときの、いまめくる人。 */
+  readonly currentTurnId: string | null;
+  /** このラウンドで配り残ったアウト(種類ごとの枚数。全員に公開)。 */
+  readonly discardOuts: readonly number[];
   readonly players: readonly V7PlayerView[];
   readonly lastRoundSummary: V7RoundSummary | null;
   readonly roundResultReadyIds: readonly string[];
@@ -107,7 +111,9 @@ export function toV7View(state: GameStateV7, viewerPlayerId: string): V7View {
     roundEndsAt: state.roundEndsAt,
     keyCost: V7_KEY_COST,
     dieFaces: V7_DIE_FACES,
-    outsToBust: V7_OUTS_TO_BUST,
+    playMode: state.playMode,
+    currentTurnId: state.currentTurnId,
+    discardOuts: [...state.discardOuts],
     players: state.playerOrder.map((id) => toPlayerView(state.players[id] as V7PlayerState, viewerPlayerId)),
     lastRoundSummary: state.lastRoundSummary,
     roundResultReadyIds: [...state.roundResultReadyIds],

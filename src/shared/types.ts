@@ -74,6 +74,8 @@ export interface PublicRoomState {
   readonly minPlayers: number;
   readonly maxPlayers: number;
   readonly rulesVersion: RulesVersion;
+  /** ver7の進め方(手番順 / 同時)。ロビーでホストが選ぶ。 */
+  readonly v7Mode: V7PlayMode;
 }
 
 /** 参加/再接続に成功した本人だけに送る情報（他プレイヤーへbroadcastしない）。 */
@@ -90,6 +92,7 @@ import type { HandsView } from './game/handsView.js';
 import type { RoundResolvedSummary } from './game/state.js';
 import type { CpuLevel } from './cpu/cpuPlayer.js';
 import type { V7View } from './v7/view.js';
+import type { V7PlayMode } from './v7/engine.js';
 
 export interface ChatMessage {
   readonly id: string;
@@ -128,6 +131,8 @@ export interface ClientToServerEvents {
   'game:nextGame:ready': () => void;
   /** hostのみ・lobby中のみ。遊ぶルールの版(ver6 / ver7)を選ぶ。 */
   'room:setRules': (payload: { version: RulesVersion }) => void;
+  /** hostのみ・lobby中のみ。ver7の進め方(手番順 / 同時)を選ぶ。 */
+  'room:setV7Mode': (payload: { mode: V7PlayMode }) => void;
   /** ver7: 自分の手札のindex番目をめくる。 */
   'v7:flip': (payload: { index: number }) => void;
   /** ver7: やめる。 */

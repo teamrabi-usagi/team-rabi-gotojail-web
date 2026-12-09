@@ -150,6 +150,7 @@ describe('server: CPUs play alongside a human over sockets', () => {
     }));
     client.emit('room:create', { name: 'Human' });
     await joined;
+    client.emit('room:setRules', { version: 6 });
     const twoCpus = new Promise<void>((resolve) => {
       client.on('room:state', (r) => {
         if (r.players.length === 3) resolve();

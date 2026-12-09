@@ -56,6 +56,7 @@ describe('game socket integration (Phase 2: round setup + personalized hands vie
 
     a.emit('room:create', { name: 'Alice' });
     const joinedA = await waitOnce<{ self: { playerId: string }; room: { code: string } }>(a, 'room:joined');
+    a.emit('room:setRules', { version: 6 });
 
     b.emit('room:join', { code: joinedA.room.code, name: 'Bob' });
     const joinedB = await waitOnce<{ self: { playerId: string } }>(b, 'room:joined');
@@ -91,6 +92,7 @@ describe('game socket integration (Phase 2: round setup + personalized hands vie
 
     a.emit('room:create', { name: 'Alice' });
     const joinedA = await waitOnce<{ self: { playerId: string }; room: { code: string } }>(a, 'room:joined');
+    a.emit('room:setRules', { version: 6 });
     b.emit('room:join', { code: joinedA.room.code, name: 'Bob' });
     await waitOnce(b, 'room:joined');
 
@@ -120,6 +122,7 @@ describe('game socket integration (Phase 2: round setup + personalized hands vie
 
     a.emit('room:create', { name: 'Alice' });
     const joinedA = await waitOnce<{ room: { code: string } }>(a, 'room:joined');
+    a.emit('room:setRules', { version: 6 });
     b.emit('room:join', { code: joinedA.room.code, name: 'Bob' });
     await waitOnce(b, 'room:joined');
 

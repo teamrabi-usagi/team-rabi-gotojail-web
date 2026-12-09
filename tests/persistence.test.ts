@@ -49,6 +49,7 @@ describe('durable restart simulation (shared MemoryRoomRepository across GameMan
     const gameManager1 = new GameManager(seededRng(11));
     const created = store1.createRoom('Alice');
     if (!created.ok) throw new Error('unreachable');
+    created.value.room.rulesVersion = 6;
     const joined = store1.joinRoom(created.value.room.code, 'Bob');
     if (!joined.ok) throw new Error('unreachable');
 

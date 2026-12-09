@@ -1,15 +1,18 @@
 /**
  * ver7 の CPU の思考(純粋TS)。材料は本人視点のビュー(toV7View(state, 本人))だけ。
- * 自分の手札の並びは見えないので、めくる位置はどれも同じ(ランダムに選ぶ)。他の人の手札は使わない。
+ * 自分の手札の並びと自分のアウトの種類は見えないので、めくる位置はどれも同じ(ランダムに選ぶ)。
+ * 手番順のときは自分の手番だけ動く。
  *
  * - easy: 止めるタイミングはランダム寄り。鍵はランダムに0〜2個(1ラウンド目のダイスの前に)。
- * - normal: アウトを2枚めくったら期待値で判断(次がアウトの確率×今の仮の減刑 と 次が減刑の確率×減刑の平均年数)。鍵は1ラウンド目のダイスの前に1個。
+ * - normal: 期待値で判断。次の1枚でアウトになる確率 ≒ (残りアウト/残り枚数) × (すでにめくった種類の残り枚数 / 見えていないアウトの枚数)。
+ *   見えている札(他の人の手札・捨て札・自分のめくった札)から種類ごとの残りを数える。
+ *   それ×今の仮の減刑 と 次が減刑の確率×減刑の平均年数 を比べる。鍵は1ラウンド目のダイスの前に1個。
  * - hard: normal の判断に看守の分(次の1枚に+1年)も入れる。鍵は3人戦なら2個、それ以外は1個。最後のダイスの前にまだ手錠なら1個買い足す。
  */
 
 import type { Rng } from '../types.js';
 import type { CpuLevel } from '../cpu/cpuPlayer.js';
-import { firstFreeFace, V7_TOTAL_ROUNDS } from './engine.js';
+import { firstFreeFace, V7_OUT_TYPE_COUNT, V7_OUTS_PER_TYPE, V7_TOTAL_ROUNDS, type V7PlayMode } from './engine.js';
 import type { V7PlayerView, V7View } from './view.js';
 
 export type V7CpuAction =
@@ -60,18 +63,39 @@ function average(xs: readonly number[]): number {
   return xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length;
 }
 
+/**
+ * 自分のまだめくっていないアウトが、すでにめくった種類である割合の見込み。
+ * 見えている札(捨て札・他の人の手札・自分のめくった札)を種類ごとに数え、山の残り(見えていない分)で割る。
+ */
+export function pairChanceGivenOut(view: V7View, me: V7PlayerView): number {
+  const seen = Array.from({ length: V7_OUT_TYPE_COUNT }, (_, t) => view.discardOuts[t] ?? 0);
+  const mine = new Set<number>();
+  for (const p of view.players) {
+    for (const c of p.cards) {
+      if (c.hidden || c.card.kind !== 'out') continue;
+      if (p.playerId !== me.playerId || c.flipped) seen[c.card.art] = (seen[c.card.art] ?? 0) + 1;
+      if (p.playerId === me.playerId && c.flipped) mine.add(c.card.art);
+    }
+  }
+  const unknown = seen.map((n) => Math.max(0, V7_OUTS_PER_TYPE - n));
+  const pool = unknown.reduce((a, b) => a + b, 0);
+  if (pool === 0) return 0;
+  return [...mine].reduce((a, t) => a + (unknown[t] ?? 0), 0) / pool;
+}
+
 /** もう1枚めくる方が得か(期待値)。withGuard=trueなら看守(次の1枚に+1年)も見込む。 */
-export function shouldFlipByExpectation(me: V7PlayerView, withGuard: boolean): boolean {
+export function shouldFlipByExpectation(view: V7View, me: V7PlayerView, withGuard: boolean): boolean {
   const r = remainingComposition(me);
   if (r.total === 0) return false;
-  const pOut = r.outs / r.total;
+  const pair = pairChanceGivenOut(view, me);
+  const pBust = (r.outs / r.total) * pair;
   const pRelief = r.reliefYears.length / r.total;
   const avg = average(r.reliefYears);
-  const loss = me.outs + 1 >= 3 ? pOut * me.pending : 0;
+  const loss = pBust * me.pending;
   let gain = pRelief * avg;
   if (withGuard && r.guards > 0 && r.total > 1) {
     const rest = r.total - 1;
-    const guardValue = (r.reliefYears.length / rest) * (avg + 1) - (me.outs + 1 >= 3 ? (r.outs / rest) * me.pending : 0);
+    const guardValue = (r.reliefYears.length / rest) * (avg + 1) - (r.outs / rest) * pair * me.pending;
     gain += (r.guards / r.total) * guardValue;
   }
   return gain > loss;
@@ -113,6 +137,7 @@ export function decideV7CpuAction(ctx: V7CpuContext): V7CpuAction | null {
     }
     case 'round_active': {
       if (me.status !== 'playing') return null;
+      if (view.playMode === 'turn' && view.currentTurnId !== playerId) return null;
       const hidden = hiddenIndexes(me);
       if (hidden.length === 0) return null;
       const flip = { type: 'flip', index: hidden[Math.floor(rng() * hidden.length)] as number } as const;
@@ -120,19 +145,18 @@ export function decideV7CpuAction(ctx: V7CpuContext): V7CpuAction | null {
       if (level === 'easy') {
         return rng() < 0.15 + 0.2 * me.outs ? { type: 'stop' } : flip;
       }
-      if (me.outs < 2) return flip;
-      return shouldFlipByExpectation(me, level === 'hard') ? flip : { type: 'stop' };
+      return shouldFlipByExpectation(view, me, level === 'hard') ? flip : { type: 'stop' };
     }
   }
 }
 
-/** 行動までの待ち時間(ms)。 */
-export function v7CpuActionDelayMs(action: V7CpuAction, rng: Rng): number {
+/** 行動までの待ち時間(ms)。手番順のめくる/やめるは自分の手番が来てから少し間を置く。 */
+export function v7CpuActionDelayMs(action: V7CpuAction, rng: Rng, playMode: V7PlayMode = 'simultaneous'): number {
   const between = (min: number, max: number): number => Math.round(min + rng() * (max - min));
   switch (action.type) {
     case 'flip':
     case 'stop':
-      return between(800, 2500);
+      return playMode === 'turn' ? between(800, 1500) : between(800, 2500);
     case 'buyKey':
     case 'roll':
       return between(1000, 2500);

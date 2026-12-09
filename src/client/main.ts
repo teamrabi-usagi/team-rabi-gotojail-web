@@ -69,6 +69,7 @@ function showWaitingRoom(): void {
     onAddCpu: (level) => socket.emit('room:addCpu', { level }),
     onRemoveCpu: (playerId) => socket.emit('room:removeCpu', { playerId }),
     onSetRules: (version) => socket.emit('room:setRules', { version }),
+    onSetV7Mode: (mode) => socket.emit('room:setV7Mode', { mode }),
   });
 }
 

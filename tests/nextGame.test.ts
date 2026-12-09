@@ -10,6 +10,7 @@ function setupFinishedGame(): { room: Room; gameManager: GameManager; ids: strin
   const created = store.createRoom('Alice');
   if (!created.ok) throw new Error('unreachable');
   const room = created.value.room;
+  room.rulesVersion = 6;
   for (const name of ['Bob', 'Carol']) {
     if (!store.joinRoom(room.code, name).ok) throw new Error('unreachable');
   }

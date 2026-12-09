@@ -1,13 +1,14 @@
 /**
  * ver7(インカの黄金風)のゲーム画面。サーバーから届く本人視点のビュー(`v7:view`)だけで描く。
  * - round_active: 各席に囚人番号・刑期・未払い(鍵の代金。ゲーム終了時に刑期へ足す)・もらったアウトの枚数・手錠・OKの目・手札。自分の手札は裏のまま、どこからでもクリックでめくる。
+ *   手番順のときは自分の手番だけめくれる/やめられる(いま誰の手番かをヘッダーと席に出す)。配り残りのアウト(捨て札)は種類ごとの枚数で出す。
  * - dice / round_end: ジャッジのオーバーレイ(そのラウンドの減刑・アウト・ダイス)。手錠が付いている人は鍵を買って振る。
  *   全員が振り終わると「読んだ」の確認欄が出る(ver6と同じ作法)。
  *   最後のジャッジでは、結果発表の前に未払いを刑期へ足すことも見せる。
  * - game_end: 結果発表(刑期+未払い=最終の刑期)と「次のゲームへ」。
  */
 
-import type { V7Card } from '../../shared/v7/engine.js';
+import { V7_OUT_TYPE_NAMES, type V7Card } from '../../shared/v7/engine.js';
 import type { V7PlayerView, V7View } from '../../shared/v7/view.js';
 import { v7CardArtSvg } from './v7CardArt.js';
 import { buildReadyPanel } from './readyPanel.js';
@@ -43,16 +44,32 @@ function who(view: V7View, ctx: V7Context, playerId: string): string {
   return playerId === view.viewerPlayerId ? 'あなた' : (ctx.names.get(playerId) ?? '(不明なプレイヤー)');
 }
 
+function outTypeName(art: number): string {
+  return V7_OUT_TYPE_NAMES[art] ?? '?';
+}
+
+/** めくったアウトの種類(めくった順)。 */
+function flippedOutNames(p: V7PlayerView): string[] {
+  return p.flipOrder.flatMap((i) => {
+    const c = p.cards[i];
+    return c !== undefined && !c.hidden && c.card.kind === 'out' ? [outTypeName(c.card.art)] : [];
+  });
+}
+
+function isMyTurn(view: V7View): boolean {
+  return view.playMode !== 'turn' || view.currentTurnId === view.viewerPlayerId;
+}
+
 function statusText(view: V7View, p: V7PlayerView): string {
   switch (p.status) {
     case 'out':
-      return `💥アウト(減刑0)`;
+      return `💥アウト(同じ種類が2枚。減刑0)`;
     case 'stopped':
       return `✋やめた(減刑${p.pending}年)`;
     case 'timeout':
       return `⌛時間切れ(減刑${p.pending}年)`;
     case 'playing':
-      return `仮の減刑 ${p.pending}年 / アウト ${p.outs}/${view.outsToBust}${p.forcedFlip ? ' 👮看守!次の1枚を必ずめくる' : ''}`;
+      return `仮の減刑 ${p.pending}年 / めくったアウト: ${flippedOutNames(p).join('・') || 'なし'}${p.forcedFlip ? ' 👮看守!次の1枚を必ずめくる' : ''}`;
   }
 }
 
@@ -74,7 +91,7 @@ function cardEl(card: V7Card | null, opts: { mini?: boolean; flipped?: boolean; 
 function renderCards(view: V7View, p: V7PlayerView, callbacks: V7Callbacks): HTMLElement {
   const row = el('div', 'v7-cards');
   const isSelf = p.playerId === view.viewerPlayerId;
-  const canFlip = isSelf && view.phase === 'round_active' && p.status === 'playing';
+  const canFlip = isSelf && view.phase === 'round_active' && p.status === 'playing' && isMyTurn(view);
   const n = p.cards.length;
   p.cards.forEach((c, i) => {
     const wrap = el('div', 'v7-card-slot');
@@ -95,21 +112,25 @@ function renderCards(view: V7View, p: V7PlayerView, callbacks: V7Callbacks): HTM
 
 function renderSeat(view: V7View, ctx: V7Context, p: V7PlayerView, callbacks: V7Callbacks): HTMLElement {
   const isSelf = p.playerId === view.viewerPlayerId;
-  const seat = el('div', `panel v7-seat${isSelf ? ' v7-seat--you' : ''}`);
+  const turn = view.phase === 'round_active' && view.currentTurnId === p.playerId;
+  const seat = el('div', `panel v7-seat${isSelf ? ' v7-seat--you' : ''}${turn ? ' v7-seat--turn' : ''}`);
+  if (turn) seat.style.outline = '3px solid #e5533d';
   const head = el('div', 'v7-seat-head');
   const meeple = el('span', 'v7-meeple');
   meeple.dataset.meepleFor = p.playerId;
   meeple.innerHTML = MEEPLE_SVG;
   head.appendChild(meeple);
-  head.appendChild(el('span', `v7-seat-name${isSelf ? ' you' : ''}`, `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}${ctx.disconnectedIds.has(p.playerId) ? '(切断中)' : ''}`));
+  head.appendChild(el('span', `v7-seat-name${isSelf ? ' you' : ''}`, `${turn ? '▶ ' : ''}囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}${ctx.disconnectedIds.has(p.playerId) ? '(切断中)' : ''}`));
   head.appendChild(el('span', 'v7-sentence', `刑期 ${p.sentence}年`));
   seat.appendChild(head);
   seat.appendChild(el('div', 'v7-seat-line v7-unpaid', `未払い ${p.unpaid}年(鍵の代金。ゲーム終了時に刑期へ足す)`));
-  seat.appendChild(el('div', 'v7-seat-line', `もらったアウト ${p.extraOuts}枚(累計の減刑トップでもらう。毎ラウンド手札に入る)`));
+  seat.appendChild(el('div', 'v7-seat-line', `もらったアウト ${p.extraOuts}枚(累計の減刑トップでもらう。毎ラウンド配る枚数に足す)`));
   seat.appendChild(el('div', 'v7-seat-line', cuffText(p)));
   seat.appendChild(el('div', 'v7-seat-line', statusText(view, p)));
   const comp = p.composition;
-  seat.appendChild(el('div', 'v7-seat-line v7-seat-comp', `手札: 減刑${comp.reliefYears.join('・')}年 / アウト${comp.outs}枚 / 看守${comp.guards}枚`));
+  seat.appendChild(
+    el('div', 'v7-seat-line v7-seat-comp', `手札: 減刑${comp.reliefYears.join('・')}年 / 看守${comp.guards}枚 / アウト${comp.outs}枚${isSelf ? '(種類は見えない)' : ''}`),
+  );
   seat.appendChild(renderCards(view, p, callbacks));
   return seat;
 }
@@ -133,16 +154,22 @@ function renderKeyShop(view: V7View, me: V7PlayerView, callbacks: V7Callbacks): 
 function renderControls(view: V7View, me: V7PlayerView, callbacks: V7Callbacks): HTMLElement {
   const panel = el('div', 'panel flip-controls');
   let line: string;
-  if (me.status === 'playing') {
+  const myTurn = isMyTurn(view);
+  if (me.status === 'playing' && !myTurn) {
+    const current = view.players.find((p) => p.playerId === view.currentTurnId);
+    line = `いまは囚人${current?.prisonerNumber ?? '?'}番の手番です。自分の手番を待っています…`;
+  } else if (me.status === 'playing') {
     line = me.forcedFlip
       ? '👮 看守!どれか1枚を必ずめくってください(減刑なら+1年)'
-      : '自分の手札のどれか1枚をクリックしてめくるか、ここでやめてください';
+      : view.playMode === 'turn'
+        ? '▶ あなたの手番!手札のどれか1枚をクリックしてめくるか、ここでやめてください'
+        : '自分の手札のどれか1枚をクリックしてめくるか、ここでやめてください';
   } else {
     line = `${statusText(view, me)}。他のプレイヤーを待っています…`;
   }
   panel.appendChild(el('div', '', line));
   const stop = el('button', 'secondary', `やめる(減刑${me.pending}年で確定)`);
-  stop.disabled = me.status !== 'playing' || me.forcedFlip;
+  stop.disabled = me.status !== 'playing' || me.forcedFlip || !myTurn;
   stop.addEventListener('click', () => callbacks.onStop());
   panel.appendChild(stop);
   if (me.cuffed) panel.appendChild(renderKeyShop(view, me, callbacks));
@@ -247,7 +274,7 @@ function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
     if (p === undefined) continue;
     const box = el('div', 'judge-player-hand');
     const result =
-      row.status === 'out' ? `💥アウト${row.outs}枚 → 減刑0` : `減刑${row.relief}年(アウト${row.outs}枚)${row.status === 'timeout' ? ' ⌛時間切れ' : ''}`;
+      row.status === 'out' ? `💥同じ種類のアウト2枚 → 減刑0` : `減刑${row.relief}年(アウト${row.outs}枚)${row.status === 'timeout' ? ' ⌛時間切れ' : ''}`;
     box.appendChild(el('div', 'judge-player-name', `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}: ${result} 刑期 ${row.sentenceBefore} → ${row.sentenceAfter}年`));
     const cards = el('div', 'judge-cards');
     row.hand.forEach((c, i) => {
@@ -386,9 +413,28 @@ export function renderV7GameView(container: HTMLElement, view: V7View, ctx: V7Co
   const header = el('div', 'panel game-header');
   header.appendChild(el('div', '', `ラウンド ${view.roundNo} / ${view.totalRounds}`));
   header.appendChild(
-    el('div', 'multiplier-label', `手札のどこからでも1枚ずつめくる。アウト${view.outsToBust}枚でそのラウンドの減刑は0。看守の次は必ずめくって減刑+1年。各ラウンドの終わりに累計の減刑トップはアウトを1枚もらい、以後ずっと手札に入る。`),
+    el(
+      'div',
+      'multiplier-label',
+      `${view.playMode === 'turn' ? '囚人番号の順に1人1枚ずつ、手札のどこからでもめくる(やめるのも自分の手番で)。' : '手札のどこからでも1枚ずつめくる。'}そのラウンドにめくったのと同じ種類のアウトをめくったら、減刑は0。違う種類ならセーフ。看守の次は必ずめくって減刑+1年。各ラウンドの終わりに累計の減刑トップはアウトを1枚もらい、以後ずっと配る枚数に足す。`,
+    ),
   );
-  if (view.roundEndsAt !== null) {
+  if (view.discardOuts.some((n) => n > 0)) {
+    header.appendChild(
+      el('div', '', `🗑 配り残りのアウト(捨て札): ${view.discardOuts.flatMap((n, t) => (n > 0 ? [`${outTypeName(t)}${n}`] : [])).join('・')}`),
+    );
+  }
+  if (view.playMode === 'turn') {
+    if (view.phase === 'round_active') {
+      const current = view.players.find((p) => p.playerId === view.currentTurnId);
+      if (current !== undefined) {
+        const turnEl = el('div', 'v7-turn', `▶ いまは 囚人${current.prisonerNumber}番 ${who(view, ctx, current.playerId)} の手番`);
+        turnEl.style.fontSize = '1.3em';
+        turnEl.style.fontWeight = 'bold';
+        header.appendChild(turnEl);
+      }
+    }
+  } else if (view.roundEndsAt !== null) {
     const sec = Math.max(0, Math.ceil((view.roundEndsAt - Date.now()) / 1000));
     header.appendChild(el('div', '', `残り時間: ${sec}秒`));
   } else {

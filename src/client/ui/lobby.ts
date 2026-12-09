@@ -3,6 +3,7 @@
  */
 
 import { OFFICIAL_MIN_PLAYERS, type PublicRoomState, type RulesVersion } from '../../shared/types.js';
+import type { V7PlayMode } from '../../shared/v7/engine.js';
 import { CPU_LEVELS, CPU_LEVEL_LABELS, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 
 export interface LobbyFormCallbacks {
@@ -88,7 +89,12 @@ const RULES_LABELS: Readonly<Record<RulesVersion, string>> = {
 
 const RULES_NOTES: Readonly<Record<RulesVersion, string>> = {
   6: '刑期トークンを受け取らないように、ボムを避けてセーフをめくる。4ラウンドで刑期が一番少ない人の勝ち。',
-  7: '刑期40年から。手札のどこからでもめくって減刑を積み、アウト3枚で0。ラウンドの後は12面ダイスで手錠外し。手錠を外して刑期が一番少ない人の勝ち。',
+  7: '刑期40年から。手札のどこからでもめくって減刑を積み、同じ種類のアウトを2枚めくったら0。ラウンドの後は12面ダイスで手錠外し。手錠を外して刑期が一番少ない人の勝ち。',
+};
+
+const V7_MODE_LABELS: Readonly<Record<V7PlayMode, string>> = {
+  turn: '手番順(1人1枚ずつ)',
+  simultaneous: '同時(砂時計あり)',
 };
 
 export interface WaitingRoomCallbacks {
@@ -97,6 +103,7 @@ export interface WaitingRoomCallbacks {
   readonly onAddCpu: (level: CpuLevel) => void;
   readonly onRemoveCpu: (playerId: string) => void;
   readonly onSetRules: (version: RulesVersion) => void;
+  readonly onSetV7Mode: (mode: V7PlayMode) => void;
 }
 
 export function renderWaitingRoom(
@@ -186,7 +193,7 @@ export function renderWaitingRoom(
   if (self?.isHost === true) {
     const row = document.createElement('div');
     row.className = 'chat-count-row';
-    for (const version of [6, 7] as const) {
+    for (const version of [7, 6] as const) {
       const btn = document.createElement('button');
       btn.className = `chat-chip${room.rulesVersion === version ? ' chat-chip--active' : ''}`;
       btn.textContent = RULES_LABELS[version];
@@ -199,6 +206,23 @@ export function renderWaitingRoom(
   rulesNote.className = 'lobby-note';
   rulesNote.textContent = RULES_NOTES[room.rulesVersion];
   rulesPanel.appendChild(rulesNote);
+  if (room.rulesVersion === 7) {
+    const modeLabel = document.createElement('div');
+    modeLabel.textContent = self?.isHost === true ? '進め方を選ぶ:' : `進め方: ${V7_MODE_LABELS[room.v7Mode]}(ホストが選びます)`;
+    rulesPanel.appendChild(modeLabel);
+    if (self?.isHost === true) {
+      const row = document.createElement('div');
+      row.className = 'chat-count-row';
+      for (const mode of ['turn', 'simultaneous'] as const) {
+        const btn = document.createElement('button');
+        btn.className = `chat-chip${room.v7Mode === mode ? ' chat-chip--active' : ''}`;
+        btn.textContent = V7_MODE_LABELS[mode];
+        btn.addEventListener('click', () => callbacks.onSetV7Mode(mode));
+        row.appendChild(btn);
+      }
+      rulesPanel.appendChild(row);
+    }
+  }
   container.appendChild(rulesPanel);
   if (self?.isHost === true) {
     if (room.players.length < room.maxPlayers) {

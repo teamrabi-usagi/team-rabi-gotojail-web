@@ -90,6 +90,11 @@ export class GameManager {
       p.paidAtEnd ??= 0;
       p.extraOuts ??= 0;
     }
+    // 進め方・捨て札の導入前のスナップショット: 同時モードで続ける。
+    const legacy = state as { playMode?: GameStateV7['playMode']; currentTurnId?: string | null; discardOuts?: number[] };
+    legacy.playMode ??= 'simultaneous';
+    legacy.currentTurnId ??= null;
+    legacy.discardOuts ??= [0, 0, 0, 0, 0];
     this.v7Games.set(code, state);
     return true;
   }
@@ -157,7 +162,7 @@ export class GameManager {
     this.games.delete(room.code);
     this.v7Games.delete(room.code);
     if (room.rulesVersion === 7) {
-      const v7 = createGameStateV7(playerIds, this.rng, Date.now());
+      const v7 = createGameStateV7(playerIds, this.rng, Date.now(), room.v7Mode);
       this.v7Games.set(room.code, v7);
       room.status = 'playing';
       return { ok: true, value: v7 };
@@ -259,7 +264,7 @@ export class GameManager {
       if (v7.phase !== 'game_end' || !allConnectedReady(room, v7.nextGameReadyIds)) {
         return false;
       }
-      this.v7Games.set(room.code, createGameStateV7(v7.playerOrder, this.rng, Date.now()));
+      this.v7Games.set(room.code, createGameStateV7(v7.playerOrder, this.rng, Date.now(), v7.playMode));
       return true;
     }
     const state = this.games.get(room.code);

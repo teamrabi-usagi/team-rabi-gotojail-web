@@ -11,7 +11,7 @@
 import { isRulesVersion, type RoomStatus, type RulesVersion } from '../../shared/types.js';
 import { isCpuLevel, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import type { GameState } from '../../shared/game/state.js';
-import type { GameStateV7 } from '../../shared/v7/engine.js';
+import { isV7PlayMode, V7_DEFAULT_PLAY_MODE, type GameStateV7, type V7PlayMode } from '../../shared/v7/engine.js';
 import type { Room, RoomPlayer } from '../rooms/roomStore.js';
 
 export interface PersistedRoomPlayer {
@@ -31,6 +31,8 @@ export interface PersistedRoom {
   readonly emptySince: number | null;
   /** ルールの版を選べるようにする前に保存されたsnapshotには無い(=ver6)。 */
   readonly rulesVersion?: RulesVersion;
+  /** ver7の進め方。選べるようにする前のsnapshotには無い(=同時)。 */
+  readonly v7Mode?: V7PlayMode;
 }
 
 export interface RoomSnapshot {
@@ -45,7 +47,7 @@ export interface RoomSnapshot {
 
 /** 現在のRoom(+あればGameState)から、永続化してよい形のsnapshotを作る。`socketId`は意図的に含めない。 */
 export function buildRoomSnapshot(
-  room: Pick<Room, 'code' | 'status' | 'players' | 'emptySince'> & { readonly rulesVersion?: RulesVersion },
+  room: Pick<Room, 'code' | 'status' | 'players' | 'emptySince'> & { readonly rulesVersion?: RulesVersion; readonly v7Mode?: V7PlayMode },
   game: GameState | null,
   now: number,
   v7Game: GameStateV7 | null = null,
@@ -57,6 +59,7 @@ export function buildRoomSnapshot(
       players: room.players.map((p) => toPersistedPlayer(p)),
       emptySince: room.emptySince,
       rulesVersion: room.rulesVersion ?? 6,
+      v7Mode: room.v7Mode ?? V7_DEFAULT_PLAY_MODE,
     },
     game,
     v7Game,
@@ -89,6 +92,7 @@ export function hydrateRoomFromSnapshot(persisted: PersistedRoom): Room {
     })),
     emptySince: persisted.emptySince,
     rulesVersion: isRulesVersion(persisted.rulesVersion) ? persisted.rulesVersion : 6,
+    v7Mode: isV7PlayMode(persisted.v7Mode) ? persisted.v7Mode : 'simultaneous',
   };
 }
 

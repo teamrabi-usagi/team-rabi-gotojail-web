@@ -13,6 +13,7 @@
 
 import { randomUUID, randomBytes } from 'node:crypto';
 import type { PublicRoomState, RoomStatus, RulesVersion } from '../../shared/types.js';
+import { V7_DEFAULT_PLAY_MODE, type V7PlayMode } from '../../shared/v7/engine.js';
 import { CPU_LEVEL_LABELS, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import { hashReconnectToken } from './reconnectToken.js';
 
@@ -50,8 +51,10 @@ export interface Room {
   players: RoomPlayer[];
   /** 全員が切断された時刻。誰かが接続中の間は null。 */
   emptySince: number | null;
-  /** 遊ぶルールの版(ロビーでホストが選ぶ。既定はver6)。 */
+  /** 遊ぶルールの版(ロビーでホストが選ぶ。既定はver7)。 */
   rulesVersion: RulesVersion;
+  /** ver7の進め方(ロビーでホストが選ぶ。既定は手番順)。 */
+  v7Mode: V7PlayMode;
 }
 
 export type StoreResult<T> =
@@ -109,7 +112,7 @@ export class RoomStore {
     }
 
     const { player, rawToken } = this.createPlayer(name.value, true);
-    const room: Room = { code, status: 'lobby', players: [player], emptySince: null, rulesVersion: 6 };
+    const room: Room = { code, status: 'lobby', players: [player], emptySince: null, rulesVersion: 7, v7Mode: V7_DEFAULT_PLAY_MODE };
     this.rooms.set(code, room);
 
     return { ok: true, value: { room, player, rawReconnectToken: rawToken } };
@@ -266,6 +269,16 @@ export class RoomStore {
     return { ok: true, value: null };
   }
 
+  /** hostのみ・lobby中のみ。ver7の進め方を選ぶ。 */
+  setV7Mode(room: Room, requestingPlayerId: string, mode: V7PlayMode): StoreResult<null> {
+    const check = this.checkHostInLobby(room, requestingPlayerId);
+    if (!check.ok) {
+      return check;
+    }
+    room.v7Mode = mode;
+    return { ok: true, value: null };
+  }
+
   /** hostのみ・lobby中のみ。CPUを外す。 */
   removeCpu(room: Room, requestingPlayerId: string, cpuPlayerId: unknown): StoreResult<null> {
     const check = this.checkHostInLobby(room, requestingPlayerId);
@@ -331,6 +344,7 @@ export class RoomStore {
       minPlayers: MIN_PLAYERS,
       maxPlayers: MAX_PLAYERS,
       rulesVersion: room.rulesVersion,
+      v7Mode: room.v7Mode,
     };
   }
 
