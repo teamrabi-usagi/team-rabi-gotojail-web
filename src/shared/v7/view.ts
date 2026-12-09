@@ -12,6 +12,8 @@ import {
   type V7Card,
   type V7Composition,
   type V7FaceDraw,
+  type V7GuardEventKind,
+  type V7GuardEventRecord,
   type V7Phase,
   type V7PlayMode,
   type V7PlayerState,
@@ -42,6 +44,14 @@ export interface V7PlayerView {
   readonly cards: readonly V7CardView[];
   readonly flipOrder: readonly number[];
   readonly pending: number;
+  /** このラウンドに抜き打ち検査で確定した減刑(アウトでも残る)。 */
+  readonly locked: number;
+  /** このラウンドに差し入れで減った刑期(刑期にはもう反映済み)。 */
+  readonly gift: number;
+  /** 次にめくるアウトの数え方の補正(居眠り-1・厳戒態勢+1の合計)。 */
+  readonly outModifier: number;
+  /** このラウンドに引いた看守イベント。 */
+  readonly guardEvent: V7GuardEventKind | null;
   /** このラウンドにめくったアウトの合計(2アウトは2つ)。 */
   readonly outs: number;
   readonly forcedFlip: boolean;
@@ -69,6 +79,11 @@ export interface V7View {
   readonly buyTurnId: string | null;
   readonly buyPassedIds: readonly string[];
   readonly lastFaceDraw: V7FaceDraw | null;
+  /** 看守イベント山の残りと捨て札の枚数(中身は見せない。捨て札は表向きだが枚数だけ)。 */
+  readonly guardDeckCount: number;
+  readonly guardDiscardCount: number;
+  /** 直前に引いた看守イベント(全員に見せる)。 */
+  readonly lastGuardEvent: V7GuardEventRecord | null;
   readonly players: readonly V7PlayerView[];
   readonly lastRoundSummary: V7RoundSummary | null;
   readonly roundResultReadyIds: readonly string[];
@@ -98,6 +113,10 @@ function toPlayerView(p: V7PlayerState, viewerPlayerId: string): V7PlayerView {
     }),
     flipOrder: [...p.flipOrder],
     pending: p.pending,
+    locked: p.locked,
+    gift: p.gift,
+    outModifier: p.outModifier,
+    guardEvent: p.guardEvent,
     outs: p.outs,
     forcedFlip: p.forcedFlip,
     status: p.status,
@@ -123,6 +142,9 @@ export function toV7View(state: GameStateV7, viewerPlayerId: string): V7View {
     buyTurnId: state.buyTurnId,
     buyPassedIds: [...state.buyPassedIds],
     lastFaceDraw: state.lastFaceDraw,
+    guardDeckCount: state.guardDeck.length,
+    guardDiscardCount: state.guardDiscard.length,
+    lastGuardEvent: state.lastGuardEvent,
     players: state.playerOrder.map((id) => toPlayerView(state.players[id] as V7PlayerState, viewerPlayerId)),
     lastRoundSummary: state.lastRoundSummary,
     roundResultReadyIds: [...state.roundResultReadyIds],

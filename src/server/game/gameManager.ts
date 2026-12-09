@@ -25,6 +25,7 @@ import { RULES_VERSION, type GameState } from '../../shared/game/state.js';
 import {
   advanceFromRoundEndV7,
   buildFaceDeck,
+  buildGuardEventDeck,
   createGameStateV7,
   drawKeyV7,
   flipCardV7,
@@ -36,6 +37,7 @@ import {
   V7_RULES_VERSION,
   type GameStateV7,
   type V7Result,
+  type V7RoundPlayerSummary,
 } from '../../shared/v7/engine.js';
 import { isPresent, MAX_PLAYERS, MIN_PLAYERS, type Room, type StoreResult } from '../rooms/roomStore.js';
 
@@ -94,6 +96,11 @@ export class GameManager {
       // 2アウトの導入前(アウトの種類があった頃)のスナップショット: アウトはどれも1つ分、2アウトは0枚として続ける。
       (p.composition as { doubleOuts?: number }).doubleOuts ??= 0;
       p.hand = p.hand.map((c) => (c.kind === 'out' && typeof c.value !== 'number' ? { ...c, value: 1 } : c));
+      // 看守イベントの導入前のスナップショット: 確定分・補正なしで続ける(めくり途中の看守の強制めくりはそのまま)。
+      p.locked ??= 0;
+      p.gift ??= 0;
+      p.outModifier ??= 0;
+      p.guardEvent ??= null;
     }
     // 進め方の導入前のスナップショット: 同時モードで続ける。捨て札(アウトの種類があった頃)は捨てる。
     const legacy = state as { playMode?: GameStateV7['playMode']; currentTurnId?: string | null; discardOuts?: number[] };
@@ -113,6 +120,24 @@ export class GameManager {
     legacyBuy.buyTurnId ??= null;
     legacyBuy.buyPassedIds ??= [];
     legacyBuy.lastFaceDraw ??= null;
+    // 看守イベント山の導入前のスナップショット: 新しくシャッフルした山から始める。
+    const legacyGuard = state as { guardDeck?: GameStateV7['guardDeck']; guardDiscard?: GameStateV7['guardDiscard']; lastGuardEvent?: GameStateV7['lastGuardEvent'] };
+    if (legacyGuard.guardDeck === undefined) {
+      const deck = buildGuardEventDeck();
+      for (let i = deck.length - 1; i > 0; i--) {
+        const j = Math.floor(this.rng() * (i + 1));
+        [deck[i], deck[j]] = [deck[j]!, deck[i]!];
+      }
+      legacyGuard.guardDeck = deck;
+    }
+    legacyGuard.guardDiscard ??= [];
+    legacyGuard.lastGuardEvent ??= null;
+    for (const row of state.lastRoundSummary?.players ?? []) {
+      const legacyRow = row as { locked?: number; gift?: number; guardEvent?: V7RoundPlayerSummary['guardEvent'] };
+      legacyRow.locked ??= 0;
+      legacyRow.gift ??= 0;
+      legacyRow.guardEvent ??= null;
+    }
     this.v7Games.set(code, state);
     return true;
   }
@@ -127,7 +152,7 @@ export class GameManager {
   }
 
   flipCardV7(room: Room, playerId: string, index: number, now: number = Date.now()): StoreResult<null> {
-    return this.v7Op(room, (s) => flipCardV7(s, playerId, index, now));
+    return this.v7Op(room, (s) => flipCardV7(s, playerId, index, now, this.rng));
   }
 
   stopV7(room: Room, playerId: string, now: number = Date.now()): StoreResult<null> {

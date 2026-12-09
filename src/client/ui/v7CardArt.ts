@@ -1,9 +1,11 @@
 /**
  * ver7 のカード絵(インラインSVG)。キットの作法(白ふち・パステル・OPEN/CLOSE)は cardArt.ts の部品をそのまま使う。
  * 減刑(年数を大きく)・アウト(絵柄は5種類あるが見た目だけ。2アウトは大きく「×2」)・看守(看守うさぎ)。
+ * 看守イベント山のカード(看守うさぎ+イベント名+短い説明)は v7GuardEventArtSvg。
  */
 
-import type { V7Card } from '../../shared/v7/engine.js';
+import type { V7Card, V7GuardEventKind } from '../../shared/v7/engine.js';
+import { GUARD_EVENT_LABELS } from '../../shared/v7/labels.js';
 import { caption, DELA, frame, guardRabbit, hiddenArt, INK, openClose, title } from './cardArt.js';
 
 const FILL = {
@@ -85,9 +87,34 @@ function guardArt(): string {
     ${openClose()}
     ${guardRabbit(15, 13, 30)}
     ${title('看守', 9.5, 59.5)}
-    ${caption('次の1枚を必ずめくる', 64.5, 2.9)}
-    ${caption('減刑なら+1年', 68.6, 2.9)}
+    ${caption('看守イベントを', 64.5, 2.9)}
+    ${caption('1枚引く', 68.6, 2.9)}
   `;
+}
+
+/** 看守イベントのカードの地色と、カードに書く短い説明(2行)。 */
+const GUARD_EVENT_CARD: Readonly<Record<V7GuardEventKind, { readonly fill: string; readonly lines: readonly [string, string] }>> = {
+  patrol: { fill: '#fff0a6', lines: ['次の1枚を必ずめくる', '減刑なら+1年'] },
+  gift: { fill: '#cdefd8', lines: ['刑期 −1年', 'その場で確定'] },
+  inspection: { fill: '#cfe3ff', lines: ['ここまでの仮の減刑を', '確定させる'] },
+  doze: { fill: '#e4d9ff', lines: ['次のアウトを', '1つ少なく数える'] },
+  lockdown: { fill: '#ffb9b0', lines: ['次のアウトを', '1つ多く数える'] },
+  amnesty: { fill: '#ffe1c2', lines: ['出目カードを', '無料で1枚引く'] },
+};
+
+/** 看守イベントのカード絵(看守うさぎ+イベント名+短い説明)。 */
+export function v7GuardEventArtSvg(kind: V7GuardEventKind): string {
+  const { fill, lines } = GUARD_EVENT_CARD[kind];
+  const name = GUARD_EVENT_LABELS[kind].name;
+  const body = `
+    ${frame(fill)}
+    ${guardRabbit(17, 6, 26)}
+    ${title(name, name.length >= 5 ? 6.2 : 8, 52)}
+    ${caption(lines[0], 62, 3.6)}
+    ${caption(lines[1], 67.5, 3.6)}
+    ${caption('看守イベント', 77, 2.8)}
+  `;
+  return `<svg viewBox="0 0 60 84" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="看守イベント ${name}">${body}</svg>`;
 }
 
 /** ver7 のカード絵(cardがnullなら裏面)。 */

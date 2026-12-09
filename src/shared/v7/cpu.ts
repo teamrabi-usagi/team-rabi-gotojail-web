@@ -5,14 +5,25 @@
  *
  * 出目カード(OKの目)は買うフェーズの自分の番に、山札から引くかパスするだけ(数字は選べない)。決めるのは引く枚数だけ。
  * - easy: 止めるタイミングはランダム寄り。出目カードはランダムに0〜2枚(最初の買うフェーズで)。
- * - normal: 期待値で判断。自分の内訳(2アウトは2つとして)から、次の1枚でアウトの合計が3つに届く確率を出し、
- *   それ×今の仮の減刑 と 次が減刑の確率×減刑の平均年数 を比べる。出目カードは最初の買うフェーズで1枚。
- * - hard: normal の判断に看守の分(次の1枚が減刑なら+1年)も入れる。出目カードは1ラウンド目に2枚、最後のダイスの前にまだ手錠なら1枚引き足す。
+ * - normal: 期待値で判断。自分の内訳(2アウトは2つとして)と居眠り・厳戒態勢の補正から、次の1枚でアウトの合計が3つに届く確率を出し、
+ *   それ×今の仮の減刑(抜き打ち検査で確定した分は失わないので入れない) と 次が減刑の確率×減刑の平均年数 を比べる。出目カードは最初の買うフェーズで1枚。
+ * - hard: normal の判断に看守を引いたときの価値(看守イベント6種類の平均)も入れる。出目カードは1ラウンド目に2枚、最後のダイスの前にまだ手錠なら1枚引き足す。
+ * 看守イベント「見回り」の強制めくりは、どのレベルでもそのままめくる。
  */
 
 import type { Rng } from '../types.js';
 import type { CpuLevel } from '../cpu/cpuPlayer.js';
-import { V7_GUARD_BONUS, V7_OUTS_TO_BUST, V7_TOTAL_ROUNDS, type V7PlayMode } from './engine.js';
+import {
+  countedOuts,
+  V7_GIFT_YEARS,
+  V7_GUARD_BONUS,
+  V7_GUARD_EVENT_KINDS,
+  V7_KEY_COST,
+  V7_OUTS_TO_BUST,
+  V7_TOTAL_ROUNDS,
+  type V7GuardEventKind,
+  type V7PlayMode,
+} from './engine.js';
 import type { V7PlayerView, V7View } from './view.js';
 
 export type V7CpuAction =
@@ -72,27 +83,56 @@ function average(xs: readonly number[]): number {
   return xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length;
 }
 
-/** 残りの札のうち、めくるとアウトの合計が3つに届くカードの枚数(2アウトは2つとして数える)。 */
-function bustingCards(r: { outs: number; doubleOuts: number }, outsSoFar: number): number {
+/** 残りの札のうち、めくると(補正 modifier をかけて)アウトの合計が3つに届くカードの枚数。 */
+function bustingCards(r: { outs: number; doubleOuts: number }, outsSoFar: number, modifier: number): number {
   const need = V7_OUTS_TO_BUST - outsSoFar;
-  if (need <= 1) return r.outs;
-  return need === 2 ? r.doubleOuts : 0;
+  const singles = r.outs - r.doubleOuts;
+  return (countedOuts(1, modifier) >= need ? singles : 0) + (countedOuts(2, modifier) >= need ? r.doubleOuts : 0);
 }
 
-/** もう1枚めくる方が得か(期待値)。withGuard=trueなら看守(次の1枚が減刑なら+1年)も見込む。 */
-export function shouldFlipByExpectation(me: V7PlayerView, withGuard: boolean): boolean {
+type Remaining = ReturnType<typeof remainingComposition>;
+
+/**
+ * 看守をめくって、看守イベント kind を引いたときの見込みの得(年)。r は看守を除く前の残り。
+ * 失うのは仮の減刑(me.pending)だけで、抜き打ち検査で確定した分は失わない。
+ */
+function guardEventValue(kind: V7GuardEventKind, me: V7PlayerView, r: Remaining, faceDeckCount: number): number {
+  const rest = r.total - 1;
+  const pBustWith = (modifier: number): number => (rest > 0 ? bustingCards(r, me.outs, modifier) / rest : 0);
+  switch (kind) {
+    case 'patrol':
+      return rest > 0 ? (r.reliefYears.length / rest) * (average(r.reliefYears) + V7_GUARD_BONUS) - pBustWith(me.outModifier) * me.pending : 0;
+    case 'gift':
+      return me.cuffed ? Math.min(V7_GIFT_YEARS, Math.max(0, me.sentence)) : V7_GIFT_YEARS;
+    case 'inspection':
+      return pBustWith(me.outModifier) * me.pending;
+    case 'doze':
+      return (pBustWith(me.outModifier) - pBustWith(me.outModifier - 1)) * me.pending;
+    case 'lockdown':
+      return (pBustWith(me.outModifier) - pBustWith(me.outModifier + 1)) * me.pending;
+    case 'amnesty':
+      return me.cuffed && faceDeckCount > 0 ? V7_KEY_COST : 0;
+  }
+}
+
+/** 看守を引いたときの見込みの得(看守イベント6種類の平均)。 */
+export function expectedGuardValue(me: V7PlayerView, faceDeckCount: number): number {
+  const r = remainingComposition(me);
+  return average(V7_GUARD_EVENT_KINDS.map((k) => guardEventValue(k, me, r, faceDeckCount)));
+}
+
+/**
+ * もう1枚めくる方が得か(期待値)。居眠り・厳戒態勢の補正(me.outModifier)で次のアウトの数え方を変え、
+ * 失うのは仮の減刑だけ(確定した分は入れない)。withGuard=trueなら看守を引く価値(6種類の平均)も見込む。
+ */
+export function shouldFlipByExpectation(me: V7PlayerView, withGuard: boolean, faceDeckCount = 0): boolean {
   const r = remainingComposition(me);
   if (r.total === 0) return false;
-  const pBust = bustingCards(r, me.outs) / r.total;
+  const pBust = bustingCards(r, me.outs, me.outModifier) / r.total;
   const pRelief = r.reliefYears.length / r.total;
-  const avg = average(r.reliefYears);
   const loss = pBust * me.pending;
-  let gain = pRelief * avg;
-  if (withGuard && r.guards > 0 && r.total > 1) {
-    const rest = r.total - 1;
-    const guardValue = (r.reliefYears.length / rest) * (avg + V7_GUARD_BONUS) - (bustingCards(r, me.outs) / rest) * me.pending;
-    gain += (r.guards / r.total) * guardValue;
-  }
+  let gain = pRelief * average(r.reliefYears);
+  if (withGuard && r.guards > 0) gain += (r.guards / r.total) * expectedGuardValue(me, faceDeckCount);
   return gain > loss;
 }
 
@@ -135,7 +175,7 @@ export function decideV7CpuAction(ctx: V7CpuContext): V7CpuAction | null {
       if (level === 'easy') {
         return rng() < 0.15 + 0.2 * me.outs ? { type: 'stop' } : flip;
       }
-      return shouldFlipByExpectation(me, level === 'hard') ? flip : { type: 'stop' };
+      return shouldFlipByExpectation(me, level === 'hard', view.faceDeckCount) ? flip : { type: 'stop' };
     }
   }
 }

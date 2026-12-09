@@ -1,6 +1,8 @@
 /**
  * ver7(インカの黄金風)のゲーム画面。サーバーから届く本人視点のビュー(`v7:view`)だけで描く。
- * - round_active: 各席に囚人番号・刑期・未払い(出目カードの代金。1枚1年、ゲーム終了時に刑期へ足す)・もらったアウトの数・手錠・OKの目・アウト n/3・手札。自分の手札は裏のまま、どこからでもクリックでめくる。
+ * - round_active: 看守をめくった人が看守イベントを引いたら、そのカードを全員の画面に大きく出す(数秒で消える。クリックでも消える)。
+ *   各席に今効いている看守イベントの効果(見回り中・居眠り中・厳戒態勢・確定済みの減刑など)を出す。
+ *   各席に囚人番号・刑期・未払い(出目カードの代金。1枚1年、ゲーム終了時に刑期へ足す)・もらったアウトの数・手錠・OKの目・アウト n/3・手札。自分の手札は裏のまま、どこからでもクリックでめくる。
  *   手番順のときは自分の手番だけめくれる/やめられる(いま誰の手番かをヘッダーと席に出す)。
  * - buy / dice / round_end: ジャッジのオーバーレイ(そのラウンドの減刑・アウト・ダイス)。buy では手錠が付いている人が手番順に
  *   出目カードを山札から1枚引く(1年)かパス(いま誰の番か・直前に引いた数字を出す)。dice で手錠が付いている人が振る。
@@ -10,9 +12,9 @@
  */
 
 import type { V7Card } from '../../shared/v7/engine.js';
-import { compositionText, outsProgressText } from '../../shared/v7/labels.js';
+import { activeGuardEffectsText, compositionText, GUARD_EVENT_LABELS, guardEventResultText, outsProgressText } from '../../shared/v7/labels.js';
 import type { V7PlayerView, V7View } from '../../shared/v7/view.js';
-import { v7CardArtSvg } from './v7CardArt.js';
+import { v7CardArtSvg, v7GuardEventArtSvg } from './v7CardArt.js';
 import { buildReadyPanel } from './readyPanel.js';
 
 export interface V7Callbacks {
@@ -56,11 +58,11 @@ function statusText(view: V7View, p: V7PlayerView): string {
     case 'out':
       return `💥アウト(${outsProgressText(p.outs)}。減刑0)`;
     case 'stopped':
-      return `✋やめた(減刑${p.pending}年)`;
+      return `✋やめた(減刑${p.pending + p.locked}年)`;
     case 'timeout':
-      return `⌛時間切れ(減刑${p.pending}年)`;
+      return `⌛時間切れ(減刑${p.pending + p.locked}年)`;
     case 'playing':
-      return `仮の減刑 ${p.pending}年 / ${outsProgressText(p.outs)}${p.forcedFlip ? ' 👮看守!次の1枚を必ずめくる' : ''}`;
+      return `仮の減刑 ${p.pending}年 / ${outsProgressText(p.outs)}`;
   }
 }
 
@@ -118,6 +120,15 @@ function renderSeat(view: V7View, ctx: V7Context, p: V7PlayerView, callbacks: V7
   seat.appendChild(el('div', 'v7-seat-line', `もらったアウト ${p.extraOuts}つ(累計の減刑トップでもらう。毎ラウンド手札に足す。8枚を超える分は2アウトに)`));
   seat.appendChild(el('div', 'v7-seat-line', cuffText(p)));
   seat.appendChild(el('div', 'v7-seat-line', statusText(view, p)));
+  if (view.phase === 'round_active') {
+    const effects = activeGuardEffectsText(p);
+    if (p.guardEvent !== null) effects.unshift(`👮看守イベント「${GUARD_EVENT_LABELS[p.guardEvent].name}」`);
+    if (effects.length > 0) {
+      const line = el('div', 'v7-seat-line v7-guard-effects', effects.join(' / '));
+      line.style.fontWeight = 'bold';
+      seat.appendChild(line);
+    }
+  }
   seat.appendChild(el('div', 'v7-seat-line v7-seat-comp', `手札: ${compositionText(p.composition)}`));
   seat.appendChild(renderCards(view, p, callbacks));
   return seat;
@@ -172,7 +183,7 @@ function renderControls(view: V7View, me: V7PlayerView, callbacks: V7Callbacks):
     line = `いまは囚人${current?.prisonerNumber ?? '?'}番の手番です。自分の手番を待っています…`;
   } else if (me.status === 'playing') {
     line = me.forcedFlip
-      ? '👮 看守!どれか1枚を必ずめくってください(減刑なら+1年。アウトなら普通にアウト)'
+      ? '👮 看守の見回り!どれか1枚を必ずめくってください(減刑なら+1年。アウトなら普通にアウト)'
       : view.playMode === 'turn'
         ? '▶ あなたの手番!手札のどれか1枚をクリックしてめくるか、ここでやめてください'
         : '自分の手札のどれか1枚をクリックしてめくるか、ここでやめてください';
@@ -180,7 +191,7 @@ function renderControls(view: V7View, me: V7PlayerView, callbacks: V7Callbacks):
     line = `${statusText(view, me)}。他のプレイヤーを待っています…`;
   }
   panel.appendChild(el('div', '', line));
-  const stop = el('button', 'secondary', `やめる(減刑${me.pending}年で確定)`);
+  const stop = el('button', 'secondary', `やめる(減刑${me.pending + me.locked}年で確定)`);
   stop.disabled = me.status !== 'playing' || me.forcedFlip || !myTurn;
   stop.addEventListener('click', () => callbacks.onStop());
   panel.appendChild(stop);
@@ -285,7 +296,7 @@ function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
     if (p === undefined) continue;
     const box = el('div', 'judge-player-hand');
     const result =
-      (row.status === 'out' ? `💥アウト3つ → 減刑0` : `減刑${row.relief}年${row.status === 'timeout' ? ' ⌛時間切れ' : ''}`) +
+      (row.status === 'out' ? `💥アウト3つ → 減刑${row.relief}年` : `減刑${row.relief}年${row.status === 'timeout' ? ' ⌛時間切れ' : ''}`) +
       ` / ${outsProgressText(row.outs)}`;
     box.appendChild(el('div', 'judge-player-name', `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}: ${result} 刑期 ${row.sentenceBefore} → ${row.sentenceAfter}年`));
     const cards = el('div', 'judge-cards');
@@ -294,6 +305,12 @@ function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
       cards.appendChild(cardEl(c, { mini: true, flipped: order < 0, ...(order >= 0 ? { order: order + 1 } : {}) }));
     });
     box.appendChild(cards);
+    if (row.guardEvent !== null) {
+      const parts = [`👮看守イベント「${GUARD_EVENT_LABELS[row.guardEvent].name}」`];
+      if (row.locked > 0) parts.push(`抜き打ち検査で確定 ${row.locked}年`);
+      if (row.gift > 0) parts.push(`差し入れ ${row.gift}年`);
+      box.appendChild(el('div', 'v7-dice-line', parts.join(' / ')));
+    }
     if (row.gotOut) box.appendChild(el('div', 'v7-dice-line', '🎴 累計の減刑トップ!アウトを1つもらう(この先ずっと手札に入る。8枚を超える分は2アウトに)'));
     const dice = p.cuffed
       ? `🔒 OKの目 ${p.okFaces.join('・')}${row.roll !== null ? ` 🎲${row.roll} はずれ` : view.phase === 'dice' ? ' 🎲まだ振っていません' : view.phase === 'buy' && view.buyTurnId === p.playerId ? ' 🎴出目カードを選んでいます' : ''}`
@@ -417,6 +434,7 @@ export function renderV7GameView(container: HTMLElement, view: V7View, ctx: V7Co
   container.appendChild(el('h1', '', '🔒 GOTOJAIL!(刑務所に行け!) ver7'));
 
   syncJudge(view, ctx, callbacks);
+  syncGuardEvent(view, ctx);
 
   if (view.phase === 'game_end') {
     renderGameEnd(container, view, ctx, callbacks);
@@ -429,10 +447,10 @@ export function renderV7GameView(container: HTMLElement, view: V7View, ctx: V7Co
     el(
       'div',
       'multiplier-label',
-      `${view.playMode === 'turn' ? '囚人番号の順に1人1枚ずつ、手札のどこからでもめくる(やめるのも自分の手番で)。' : '手札のどこからでも1枚ずつめくる。'}手札は減刑3枚・看守1枚・アウト3枚(+もらった分)。めくったアウトが合計3つになったら減刑は0(2アウトはめくると2つ分)。看守の次の1枚は必ずめくり、減刑なら+1年(アウトなら普通にアウト)。各ラウンドの終わりに累計の減刑トップはアウトを1つもらい、以後ずっと手札に足す(手札は最大8枚。超える分はアウトを2アウトに変える)。ラウンドの後、手錠が付いている人は手番順に出目カードを山札から引く(1枚1年、ゲーム終了時に払う)かパスしてから、12面ダイスを振る。`,
+      `${view.playMode === 'turn' ? '囚人番号の順に1人1枚ずつ、手札のどこからでもめくる(やめるのも自分の手番で)。' : '手札のどこからでも1枚ずつめくる。'}手札は減刑3枚・看守1枚・アウト3枚(+もらった分)。めくったアウトが合計3つになったら減刑は0(2アウトはめくると2つ分)。看守をめくったら看守イベントを1枚引く(見回り=次の1枚を必ずめくり減刑なら+1年/差し入れ=刑期−1年確定/抜き打ち検査=ここまでの仮の減刑を確定/居眠り=次のアウトを1つ少なく/厳戒態勢=次のアウトを1つ多く/恩赦のうわさ=出目カードを無料で1枚。6種類×2枚の共通の山)。各ラウンドの終わりに累計の減刑トップはアウトを1つもらい、以後ずっと手札に足す(手札は最大8枚。超える分はアウトを2アウトに変える)。ラウンドの後、手錠が付いている人は手番順に出目カードを山札から引く(1枚1年、ゲーム終了時に払う)かパスしてから、12面ダイスを振る。`,
     ),
   );
-  header.appendChild(el('div', '', `🎴 出目カードの山札 残り${view.faceDeckCount}枚(数字は引くまで分からない)`));
+  header.appendChild(el('div', '', `🎴 出目カードの山札 残り${view.faceDeckCount}枚(数字は引くまで分からない) / 👮 看守イベント山 残り${view.guardDeckCount}枚・捨て札${view.guardDiscardCount}枚`));
   if (view.playMode === 'turn') {
     if (view.phase === 'round_active') {
       const current = view.players.find((p) => p.playerId === view.currentTurnId);
@@ -466,8 +484,57 @@ export function renderV7GameView(container: HTMLElement, view: V7View, ctx: V7Co
   container.appendChild(seats);
 }
 
+// ---------------------------------------------------------------------------
+// 看守イベント(引いたカードを全員に大きく出す)
+// ---------------------------------------------------------------------------
+
+const GUARD_EVENT_SHOW_MS = 4000;
+let guardPopup: HTMLElement | null = null;
+let guardPopupTimer: ReturnType<typeof setTimeout> | null = null;
+let shownGuardEventKey: string | null = null;
+
+function closeGuardPopup(): void {
+  if (guardPopupTimer !== null) clearTimeout(guardPopupTimer);
+  guardPopupTimer = null;
+  guardPopup?.remove();
+  guardPopup = null;
+}
+
+function syncGuardEvent(view: V7View, ctx: V7Context): void {
+  const e = view.lastGuardEvent;
+  if (view.phase !== 'round_active' || e === null || e.roundNo !== view.roundNo) {
+    if (view.phase !== 'round_active') closeGuardPopup();
+    return;
+  }
+  const key = `${e.roundNo}-${e.seq}-${e.playerId}`;
+  if (key === shownGuardEventKey) return;
+  shownGuardEventKey = key;
+  closeGuardPopup();
+  const p = view.players.find((x) => x.playerId === e.playerId);
+  const label = GUARD_EVENT_LABELS[e.kind];
+  const root = el('div', 'judge-overlay v7-guard-event');
+  root.appendChild(el('div', 'judge-backdrop'));
+  const modal = el('div', 'judge-modal');
+  modal.appendChild(el('div', 'judge-title', `👮 看守イベント「${label.name}」`));
+  modal.appendChild(el('div', 'judge-player-name', `囚人${p?.prisonerNumber ?? '?'}番 ${who(view, ctx, e.playerId)}が看守をめくった!`));
+  const card = el('div', 'v7-guard-event-card');
+  card.style.width = 'min(220px, 60vw)';
+  card.style.margin = '12px auto';
+  card.innerHTML = v7GuardEventArtSvg(e.kind);
+  modal.appendChild(card);
+  modal.appendChild(el('div', 'judge-announcement', label.description));
+  modal.appendChild(el('div', 'v7-dice-line', `→ ${guardEventResultText(e)}`));
+  modal.appendChild(el('div', 'lobby-note', 'クリックで閉じる'));
+  root.appendChild(modal);
+  root.addEventListener('click', closeGuardPopup);
+  document.body.appendChild(root);
+  guardPopup = root;
+  guardPopupTimer = setTimeout(closeGuardPopup, GUARD_EVENT_SHOW_MS);
+}
+
 /** ver7の画面を離れるとき(ver6のゲームやロビーに戻ったとき)にオーバーレイを消す。 */
 export function clearV7Overlay(): void {
   overlay?.remove();
   overlay = null;
+  closeGuardPopup();
 }

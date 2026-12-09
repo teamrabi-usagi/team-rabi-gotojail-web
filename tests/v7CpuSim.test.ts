@@ -51,7 +51,7 @@ function playV7CpuGame(levels: readonly CpuLevel[], rng: Rng, mode: V7PlayMode =
     const ok = (() => {
       switch (action.type) {
         case 'flip':
-          return flipCardV7(state, id, action.index, now).ok;
+          return flipCardV7(state, id, action.index, now, rng).ok;
         case 'stop':
           return stopV7(state, id, now).ok;
         case 'buyKey':

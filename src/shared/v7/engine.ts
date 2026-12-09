@@ -6,6 +6,7 @@
  *       → dice(手錠が付いている人がダイスを振る) → round_end(全員が読んだら次へ)
  *       → 次のラウンド / game_end。誰かが刑期0年で手錠も外れていれば、buy と dice を飛ばして round_end の後に game_end。
  * 毎ラウンドの手札は 減刑3枚+看守1枚+アウト3枚(+もらった分)。そのラウンドにめくったアウトの合計が3つになったらアウト(減刑0)。
+ * 看守をめくったら全員共通の看守イベント山(6種類×2枚、尽きたら捨て札を戻す)から1枚引いて、そのとおりにする(V7GuardEventKind)。
  * 各ラウンドの終わりに累計の減刑が一番多い人(同点は全員、0年は対象外)はアウトを1つもらい、以後のラウンドにずっと足す。
  * 手札は最大8枚。足すと8枚を超える分は、カードを増やす代わりに手札のアウト1枚を「2アウト」(めくるとアウト2つ分)に変える。
  * アウトの絵柄(art)は見た目だけで、ルールには関係ない。
@@ -40,8 +41,36 @@ export const V7_FACE_CARD_SETS = 3;
  */
 export const V7_REDRAW_DUPLICATE_FACE = true;
 export const V7_DIE_FACES = 12;
-/** 看守カードの次にめくった1枚が減刑なら、仮の減刑に足す年数。 */
+/** 看守イベント「見回り」: 次にめくった1枚が減刑なら、仮の減刑に足す年数。 */
 export const V7_GUARD_BONUS = 1;
+/** 看守イベント「差し入れ」: その場で確定で減らす刑期(年)。 */
+export const V7_GIFT_YEARS = 1;
+
+/**
+ * 看守イベント(看守カードをめくったら共通の山から1枚引いて、全員に見せてそのとおりにする)。
+ * patrol 見回り: 次の1枚を必ずめくる(減刑なら仮の減刑に+1年、アウトなら普通にアウト)
+ * gift 差し入れ: 刑期をその場で1年確定で減らす(後でアウトになっても消えない)
+ * inspection 抜き打ち検査: ここまでのこのラウンドの仮の減刑を確定させる(後でアウトになっても消えない)
+ * doze 居眠り: このラウンドで次にめくるアウトを1つ少なく数える
+ * lockdown 厳戒態勢: このラウンドで次にめくるアウトを1つ多く数える
+ * amnesty 恩赦のうわさ: セーフ出目カードの山札から無料で1枚引く(手錠が外れている/山札が尽きていたら何も起きない)
+ */
+export type V7GuardEventKind = 'patrol' | 'gift' | 'inspection' | 'doze' | 'lockdown' | 'amnesty';
+export const V7_GUARD_EVENT_KINDS: readonly V7GuardEventKind[] = ['patrol', 'gift', 'inspection', 'doze', 'lockdown', 'amnesty'];
+/** 看守イベント山の各種類の枚数(6種類×2枚=12枚)。 */
+export const V7_GUARD_EVENT_COPIES = 2;
+
+/** 引いた看守イベント(全員に見せる)。seq はゲームの中で1から増える通し番号(画面で新しく出たかの判定用)。 */
+export interface V7GuardEventRecord {
+  readonly seq: number;
+  readonly roundNo: number;
+  readonly playerId: string;
+  readonly kind: V7GuardEventKind;
+  /** gift: 実際に減った年数 / inspection: 確定させた年数。それ以外は0。 */
+  readonly years: number;
+  /** amnesty: 引いた出目カード(何も起きなければnull)。 */
+  readonly faceDraw: V7FaceDraw | null;
+}
 
 /** 進め方。turn: 囚人番号の順に1人1枚ずつ(砂時計なし) / simultaneous: 全員同時(砂時計あり)。 */
 export type V7PlayMode = 'turn' | 'simultaneous';
@@ -110,8 +139,16 @@ export interface V7PlayerState {
   flipped: boolean[];
   /** めくった順の手札index。 */
   flipOrder: number[];
-  /** このラウンドの仮の減刑。 */
+  /** このラウンドの仮の減刑(アウトになると0)。 */
   pending: number;
+  /** このラウンドに抜き打ち検査で確定した減刑(アウトになっても消えない。ラウンドの終わりに刑期から引く)。 */
+  locked: number;
+  /** このラウンドに差し入れでもう減らした刑期(刑期には反映済み。ジャッジの表示と累計の減刑用)。 */
+  gift: number;
+  /** 次にめくるアウトの数え方の補正(居眠り-1・厳戒態勢+1の合計)。アウトをめくったら0に戻り、ラウンドの終わりで消える。 */
+  outModifier: number;
+  /** このラウンドに引いた看守イベント(席の表示用)。 */
+  guardEvent: V7GuardEventKind | null;
   /** このラウンドにめくったアウトの合計(2アウトは2つ)。 */
   outs: number;
   /** 看守をめくった直後。次の1枚を必ずめくる(やめられない)。 */
@@ -129,6 +166,11 @@ export interface V7RoundPlayerSummary {
   readonly status: V7Status;
   readonly sentenceBefore: number;
   readonly sentenceAfter: number;
+  /** relief のうち、抜き打ち検査で確定した分と差し入れの分。 */
+  readonly locked: number;
+  readonly gift: number;
+  /** このラウンドに引いた看守イベント。 */
+  readonly guardEvent: V7GuardEventKind | null;
   /** ジャッジ時点の未払い(その後の買うフェーズで引いた分は unpaid を見る)。 */
   readonly unpaid: number;
   readonly hand: readonly V7Card[];
@@ -176,6 +218,11 @@ export interface GameStateV7 {
   buyPassedIds: string[];
   /** 直前に引いた出目カード(表示用)。drawn は引いた順(持っていて捨てた分も含む)、got はOKの目になった数字(ムダならnull)。 */
   lastFaceDraw: V7FaceDraw | null;
+  /** 看守イベント山(末尾から引く。尽きたら捨て札をシャッフルして戻す)と捨て札。 */
+  guardDeck: V7GuardEventKind[];
+  guardDiscard: V7GuardEventKind[];
+  /** 直前に引いた看守イベント(全員に見せる。どのラウンドのものかは roundNo)。 */
+  lastGuardEvent: V7GuardEventRecord | null;
   roundResultReadyIds: string[];
   nextGameReadyIds: string[];
   winnerIds: readonly string[] | null;
@@ -278,6 +325,10 @@ export function createGameStateV7(
       flipped: [],
       flipOrder: [],
       pending: 0,
+      locked: 0,
+      gift: 0,
+      outModifier: 0,
+      guardEvent: null,
       outs: 0,
       forcedFlip: false,
       status: 'playing',
@@ -300,13 +351,22 @@ export function createGameStateV7(
     buyTurnId: null,
     buyPassedIds: [],
     lastFaceDraw: null,
+    guardDeck: [],
+    guardDiscard: [],
+    lastGuardEvent: null,
     roundResultReadyIds: [],
     nextGameReadyIds: [],
     winnerIds: null,
   };
   startRoundV7(state, rng, now);
   state.faceDeck = shuffle(buildFaceDeck(playersInOrder(state).map((p) => p.prisonerNumber)), rng);
+  state.guardDeck = shuffle(buildGuardEventDeck(), rng);
   return state;
+}
+
+/** 看守イベント山(シャッフル前)。6種類×V7_GUARD_EVENT_COPIES枚。 */
+export function buildGuardEventDeck(): V7GuardEventKind[] {
+  return V7_GUARD_EVENT_KINDS.flatMap((k) => Array.from({ length: V7_GUARD_EVENT_COPIES }, () => k));
 }
 
 /** セーフ出目カード(1〜12 × V7_FACE_CARD_SETS)から、各自が最初に取る囚人番号のカードを1枚ずつ抜いたもの(シャッフル前)。 */
@@ -373,6 +433,10 @@ export function startRoundV7(state: GameStateV7, rng: Rng, now: number): void {
     p.flipped = p.hand.map(() => false);
     p.flipOrder = [];
     p.pending = 0;
+    p.locked = 0;
+    p.gift = 0;
+    p.outModifier = 0;
+    p.guardEvent = null;
     p.outs = 0;
     p.forcedFlip = false;
     p.status = 'playing';
@@ -402,10 +466,12 @@ function notYourTurn(state: GameStateV7, playerId: string): boolean {
 
 /**
  * 自分の手札のindex番目をめくる。手番順なら自分の手番だけ(1枚めくったら次の人へ)。
- * 看守の直後はやめられず、続けて1枚めくる(手番順でも同じ手番の中で)。
- * その1枚の追加効果は applyGuardFollowUp にまとめてある。アウトの合計が3つに達したらアウト(仮の減刑は0)。
+ * 看守をめくったら看守イベント山から1枚引いてそのとおりにする(resolveGuardEvent)。
+ * 「見回り」の直後はやめられず、続けて1枚めくる(手番順でも同じ手番の中で)。その1枚の追加効果は applyGuardFollowUp。
+ * アウトは居眠り・厳戒態勢の補正をかけて数え、合計が3つに達したらアウト(仮の減刑は0。確定した分は残る)。
+ * rng は看守イベント山が尽きて捨て札をシャッフルするときだけ使う。
  */
-export function flipCardV7(state: GameStateV7, playerId: string, index: number, now: number): V7FlipResult {
+export function flipCardV7(state: GameStateV7, playerId: string, index: number, now: number, rng: Rng = Math.random): V7FlipResult {
   if (state.phase !== 'round_active') return fail('INVALID_PHASE', 'めくれるフェーズではありません');
   const p = getPlayer(state, playerId);
   if (p === undefined) return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
@@ -423,9 +489,10 @@ export function flipCardV7(state: GameStateV7, playerId: string, index: number, 
   if (card.kind === 'relief') {
     p.pending += card.years;
   } else if (card.kind === 'out') {
-    p.outs += card.value;
+    p.outs += countedOuts(card.value, p.outModifier);
+    p.outModifier = 0;
   } else {
-    p.forcedFlip = true;
+    resolveGuardEvent(state, p, drawGuardEvent(state, rng));
   }
   if (wasForced) applyGuardFollowUp(p, card);
   if (p.outs >= V7_OUTS_TO_BUST) {
@@ -443,12 +510,66 @@ export function flipCardV7(state: GameStateV7, playerId: string, index: number, 
   return { ok: true, card, roundEnded };
 }
 
-/**
- * 看守の次に(強制で)めくった1枚の追加効果。減刑なら仮の減刑に+1年、アウトなら何もしない(普通にアウトとして数える)。
- * 看守はイベントカードに作り直す予定なので、効果はここ1か所に置く。
- */
+/** アウトのカード(value=1か2)を、補正(居眠り-1/厳戒態勢+1の合計)をかけていくつに数えるか。0未満にはしない。 */
+export function countedOuts(value: number, modifier: number): number {
+  return Math.max(0, value + modifier);
+}
+
+/** 看守イベント山から1枚引く(尽きていたら捨て札をシャッフルして山に戻す)。引いた札はそのまま捨て札へ。 */
+export function drawGuardEvent(state: GameStateV7, rng: Rng): V7GuardEventKind {
+  if (state.guardDeck.length === 0) {
+    state.guardDeck = shuffle(state.guardDiscard.length > 0 ? state.guardDiscard : buildGuardEventDeck(), rng);
+    state.guardDiscard = [];
+  }
+  const kind = state.guardDeck.pop() as V7GuardEventKind;
+  state.guardDiscard.push(kind);
+  return kind;
+}
+
+/** 看守イベントの効果をかけて、全員に見せる記録(lastGuardEvent)を残す。 */
+export function resolveGuardEvent(state: GameStateV7, p: V7PlayerState, kind: V7GuardEventKind): V7GuardEventRecord {
+  let years = 0;
+  let faceDraw: V7FaceDraw | null = null;
+  switch (kind) {
+    case 'patrol':
+      p.forcedFlip = true;
+      break;
+    case 'gift': {
+      const before = p.sentence;
+      p.sentence = Math.max(sentenceFloor(p), p.sentence - V7_GIFT_YEARS);
+      years = before - p.sentence;
+      p.gift += years;
+      break;
+    }
+    case 'inspection':
+      years = p.pending;
+      p.locked += p.pending;
+      p.pending = 0;
+      break;
+    case 'doze':
+      p.outModifier -= 1;
+      break;
+    case 'lockdown':
+      p.outModifier += 1;
+      break;
+    case 'amnesty':
+      if (p.cuffed && state.faceDeck.length > 0) faceDraw = drawFaceCard(state, p);
+      break;
+  }
+  p.guardEvent = kind;
+  const record: V7GuardEventRecord = { seq: (state.lastGuardEvent?.seq ?? 0) + 1, roundNo: state.roundNo, playerId: p.playerId, kind, years, faceDraw };
+  state.lastGuardEvent = record;
+  return record;
+}
+
+/** 看守イベント「見回り」の次に(強制で)めくった1枚の追加効果。減刑なら仮の減刑に+1年、アウトなら何もしない(普通にアウトとして数える)。 */
 export function applyGuardFollowUp(p: V7PlayerState, card: V7Card): void {
   if (card.kind === 'relief') p.pending += V7_GUARD_BONUS;
+}
+
+/** 刑期をそれより下げない所(手錠付きは0年、手錠なしは未払いを打ち消す所)。 */
+function sentenceFloor(p: V7PlayerState): number {
+  return p.cuffed ? 0 : 0 - p.unpaid;
 }
 
 /** やめる。やめた時点の仮の減刑が確定する。看守の直後はやめられない。 */
@@ -458,7 +579,7 @@ export function stopV7(state: GameStateV7, playerId: string, now: number): { rea
   if (p === undefined) return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
   if (p.status !== 'playing') return fail('CANNOT_STOP', 'このラウンドはもう終わっています');
   if (notYourTurn(state, playerId)) return fail('NOT_YOUR_TURN', 'あなたの手番ではありません');
-  if (p.forcedFlip) return fail('FORCED_FLIP', '看守カードの次の1枚は必ずめくります');
+  if (p.forcedFlip) return fail('FORCED_FLIP', '看守の見回り中は次の1枚を必ずめくります');
   p.status = 'stopped';
   if (state.playMode === 'turn') advanceTurn(state, playerId);
   const roundEnded = finishRoundIfReadyV7(state, now, false);
@@ -491,9 +612,11 @@ export function finishRoundIfReadyV7(state: GameStateV7, now: number, timedOut: 
       p.status = 'timeout';
       p.forcedFlip = false;
     }
-    const relief = p.status === 'out' ? 0 : p.pending;
-    const sentenceBefore = p.sentence;
-    p.sentence = Math.max(p.cuffed ? 0 : 0 - p.unpaid, p.sentence - relief);
+    // 差し入れの分はもう刑期から引いてある。抜き打ち検査で確定した分はアウトでも残る。
+    const settled = p.locked + (p.status === 'out' ? 0 : p.pending);
+    const relief = settled + p.gift;
+    const sentenceBefore = p.sentence + p.gift;
+    p.sentence = Math.max(sentenceFloor(p), p.sentence - settled);
     p.totalRelief += relief;
     p.reliefByRound.push(relief);
     return {
@@ -503,6 +626,9 @@ export function finishRoundIfReadyV7(state: GameStateV7, now: number, timedOut: 
       status: p.status,
       sentenceBefore,
       sentenceAfter: p.sentence,
+      locked: p.locked,
+      gift: p.gift,
+      guardEvent: p.guardEvent,
       unpaid: p.unpaid,
       hand: [...p.hand],
       flipOrder: [...p.flipOrder],
@@ -599,6 +725,13 @@ export function drawKeyV7(state: GameStateV7, playerId: string): V7Result {
   if (state.faceDeck.length === 0) return fail('FACE_DECK_EMPTY', '出目カードの山札がもうありません');
   p.unpaid += V7_KEY_COST;
   p.keysBought += 1;
+  state.lastFaceDraw = drawFaceCard(state, p);
+  advanceBuyTurn(state, playerId);
+  return { ok: true };
+}
+
+/** 出目カードを山札から1枚引いてOKの目に足す(代金は呼ぶ側で)。持っている数字なら V7_REDRAW_DUPLICATE_FACE に従う。 */
+function drawFaceCard(state: GameStateV7, p: V7PlayerState): V7FaceDraw {
   const drawn: number[] = [];
   let got: number | null = null;
   while (state.faceDeck.length > 0) {
@@ -612,9 +745,7 @@ export function drawKeyV7(state: GameStateV7, playerId: string): V7Result {
     }
     if (!V7_REDRAW_DUPLICATE_FACE) break;
   }
-  state.lastFaceDraw = { playerId, drawn, got };
-  advanceBuyTurn(state, playerId);
-  return { ok: true };
+  return { playerId: p.playerId, drawn, got };
 }
 
 /** パス。このラウンドの買うフェーズではもう引けない。全員がパスしたら(山札が尽きても) dice へ。 */

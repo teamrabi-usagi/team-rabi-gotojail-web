@@ -228,8 +228,9 @@ describe('ver7 flipping', () => {
     expect(toV7View(t, 'b').players.find((p) => p.playerId === 'a')!.outs).toBe(3);
   });
 
-  it('the guard forces one more flip (no stopping) and adds +1 year to a relief card', () => {
+  it('the guard patrol forces one more flip (no stopping) and adds +1 year to a relief card', () => {
     const s = newGame();
+    s.guardDeck = ['patrol'];
     setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
     flipCardV7(s, 'a', 4, 1);
     expect(player(s, 'a').forcedFlip).toBe(true);
@@ -240,8 +241,9 @@ describe('ver7 flipping', () => {
     expect(stopV7(s, 'a', 1).ok).toBe(true);
   });
 
-  it('an out right after the guard just counts as an out (no bonus)', () => {
+  it('an out right after the guard patrol just counts as an out (no bonus)', () => {
     const s = newGame();
+    s.guardDeck = ['patrol'];
     setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
     flipCardV7(s, 'a', 4, 1);
     flipCardV7(s, 'a', 0, 1);
@@ -251,8 +253,9 @@ describe('ver7 flipping', () => {
     expect(player(s, 'a').forcedFlip).toBe(false);
   });
 
-  it('the +1 year from the guard is lost if the player busts later', () => {
+  it('the +1 year from the guard patrol is lost if the player busts later', () => {
     const s = newGame();
+    s.guardDeck = ['patrol'];
     setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
     flipCardV7(s, 'a', 4, 1);
     flipCardV7(s, 'a', 1, 1);
@@ -265,8 +268,9 @@ describe('ver7 flipping', () => {
     expect(player(s, 'a').pending).toBe(0);
   });
 
-  it('a forced flip after the guard that is the third out is an out', () => {
+  it('a forced flip after the guard patrol that is the third out is an out', () => {
     const s = newGame();
+    s.guardDeck = ['patrol'];
     setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
     flipCardV7(s, 'a', 1, 1);
     flipCardV7(s, 'a', 0, 1);

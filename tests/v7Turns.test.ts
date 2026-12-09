@@ -91,7 +91,8 @@ describe('ver7 turn order', () => {
     flipCardV7(s, 'c', 0, 1);
     expect(s.currentTurnId).toBe('a');
 
-    // 看守: 同じ手番の中で強制の1枚までめくってから次へ。やめた b は飛ばす。
+    // 看守(見回り): 同じ手番の中で強制の1枚までめくってから次へ。やめた b は飛ばす。
+    s.guardDeck = ['patrol'];
     flipCardV7(s, 'a', 1, 1);
     expect(s.currentTurnId).toBe('a');
     expect(stopV7(s, 'a', 1)).toMatchObject({ ok: false, code: 'FORCED_FLIP' });
