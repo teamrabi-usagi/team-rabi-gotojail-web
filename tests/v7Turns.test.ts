@@ -48,7 +48,7 @@ describe('ver7 shared out deck', () => {
     for (let t = 0; t < V7_OUT_TYPE_COUNT; t++) expect(deck.filter((x) => x === t)).toHaveLength(V7_OUTS_PER_TYPE);
   });
 
-  it('deals 4 + extra outs to each player and leaves the rest as the open discard', () => {
+  it('deals 4 + extra outs to each player and leaves the rest as the face-down discard', () => {
     const { hands, discard } = dealOuts([4, 5, 6], buildOutDeck());
     expect(hands.map((h) => h.length)).toEqual([4, 5, 6]);
     expect(discard.reduce((a, b) => a + b, 0)).toBe(15);
@@ -69,7 +69,8 @@ describe('ver7 shared out deck', () => {
     const s = createGameStateV7(ids, seededRng(3), 0);
     expect(outTypeCounts(s)).toEqual([6, 6, 6, 6, 6]);
     expect(s.discardOuts.reduce((a, b) => a + b, 0)).toBe(18);
-    expect(toV7View(s, 'a').discardOuts).toEqual(s.discardOuts);
+    expect(toV7View(s, 'a').discardCount).toBe(18);
+    expect(toV7View(s, 'a')).not.toHaveProperty('discardOuts');
     player(s, 'b').extraOuts = 2;
     s.phase = 'round_end';
     startRoundV7(s, seededRng(4), 0);
@@ -173,6 +174,9 @@ describe('ver7 CPU pair estimate', () => {
     expect(pairChanceGivenOut(toV7View(s, 'a'), me())).toBe(0);
     flipCardV7(s, 'a', 0, 1);
     // 見えている: 種類0 = 自分1+b3 → 残り2。種類4 = c1 → 残り5。他は6ずつ → 見えない山 2+6+6+6+5=25。
+    expect(pairChanceGivenOut(toV7View(s, 'a'), me())).toBeCloseTo(2 / 25);
+    // 捨て札は裏向きなので、中身が何でも見込みは変わらない。
+    s.discardOuts = [6, 0, 0, 0, 0];
     expect(pairChanceGivenOut(toV7View(s, 'a'), me())).toBeCloseTo(2 / 25);
   });
 });

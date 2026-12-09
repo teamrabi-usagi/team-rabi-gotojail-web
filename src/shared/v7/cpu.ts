@@ -5,7 +5,7 @@
  *
  * - easy: 止めるタイミングはランダム寄り。鍵はランダムに0〜2個(1ラウンド目のダイスの前に)。
  * - normal: 期待値で判断。次の1枚でアウトになる確率 ≒ (残りアウト/残り枚数) × (すでにめくった種類の残り枚数 / 見えていないアウトの枚数)。
- *   見えている札(他の人の手札・捨て札・自分のめくった札)から種類ごとの残りを数える。
+ *   見えている札(他の人の手札・自分のめくった札)から種類ごとの残りを数える(捨て札は裏向きなので使わない)。
  *   それ×今の仮の減刑 と 次が減刑の確率×減刑の平均年数 を比べる。鍵は1ラウンド目のダイスの前に1個。
  * - hard: normal の判断に看守の分(次の1枚に+1年)も入れる。鍵は3人戦なら2個、それ以外は1個。最後のダイスの前にまだ手錠なら1個買い足す。
  */
@@ -65,10 +65,10 @@ function average(xs: readonly number[]): number {
 
 /**
  * 自分のまだめくっていないアウトが、すでにめくった種類である割合の見込み。
- * 見えている札(捨て札・他の人の手札・自分のめくった札)を種類ごとに数え、山の残り(見えていない分)で割る。
+ * 見えている札(他の人の手札・自分のめくった札)を種類ごとに数え、見えていない分(自分の未めくり+裏向きの捨て札)で割る。
  */
 export function pairChanceGivenOut(view: V7View, me: V7PlayerView): number {
-  const seen = Array.from({ length: V7_OUT_TYPE_COUNT }, (_, t) => view.discardOuts[t] ?? 0);
+  const seen = Array.from({ length: V7_OUT_TYPE_COUNT }, () => 0);
   const mine = new Set<number>();
   for (const p of view.players) {
     for (const c of p.cards) {

@@ -61,8 +61,8 @@ export interface V7View {
   readonly playMode: V7PlayMode;
   /** 手番順のときの、いまめくる人。 */
   readonly currentTurnId: string | null;
-  /** このラウンドで配り残ったアウト(種類ごとの枚数。全員に公開)。 */
-  readonly discardOuts: readonly number[];
+  /** このラウンドで配り残ったアウトの枚数(裏向き。種類は誰にも見せない)。 */
+  readonly discardCount: number;
   readonly players: readonly V7PlayerView[];
   readonly lastRoundSummary: V7RoundSummary | null;
   readonly roundResultReadyIds: readonly string[];
@@ -113,7 +113,7 @@ export function toV7View(state: GameStateV7, viewerPlayerId: string): V7View {
     dieFaces: V7_DIE_FACES,
     playMode: state.playMode,
     currentTurnId: state.currentTurnId,
-    discardOuts: [...state.discardOuts],
+    discardCount: state.discardOuts.reduce((a, b) => a + b, 0),
     players: state.playerOrder.map((id) => toPlayerView(state.players[id] as V7PlayerState, viewerPlayerId)),
     lastRoundSummary: state.lastRoundSummary,
     roundResultReadyIds: [...state.roundResultReadyIds],
