@@ -24,11 +24,13 @@ import {
 import { RULES_VERSION, type GameState } from '../../shared/game/state.js';
 import {
   advanceFromRoundEndV7,
-  buyKeyV7,
+  buildFaceDeck,
   createGameStateV7,
+  drawKeyV7,
   flipCardV7,
   markReadyForNextGameV7,
   markRoundResultReadV7,
+  passBuyV7,
   rollDieV7,
   stopV7,
   V7_RULES_VERSION,
@@ -95,6 +97,19 @@ export class GameManager {
     legacy.playMode ??= 'simultaneous';
     legacy.currentTurnId ??= null;
     legacy.discardOuts ??= [0, 0, 0, 0, 0];
+    // 出目カードの山札の導入前のスナップショット: 持っているOKの目を抜いた山札を作り直す(買うフェーズは無かったので null)。
+    const legacyBuy = state as { faceDeck?: number[]; buyTurnId?: string | null; buyPassedIds?: string[]; lastFaceDraw?: GameStateV7['lastFaceDraw'] };
+    if (legacyBuy.faceDeck === undefined) {
+      const deck = buildFaceDeck(Object.values(state.players).flatMap((p) => p.okFaces));
+      for (let i = deck.length - 1; i > 0; i--) {
+        const j = Math.floor(this.rng() * (i + 1));
+        [deck[i], deck[j]] = [deck[j] as number, deck[i] as number];
+      }
+      legacyBuy.faceDeck = deck;
+    }
+    legacyBuy.buyTurnId ??= null;
+    legacyBuy.buyPassedIds ??= [];
+    legacyBuy.lastFaceDraw ??= null;
     this.v7Games.set(code, state);
     return true;
   }
@@ -116,8 +131,12 @@ export class GameManager {
     return this.v7Op(room, (s) => stopV7(s, playerId, now));
   }
 
-  buyKeyV7(room: Room, playerId: string, face: number): StoreResult<null> {
-    return this.v7Op(room, (s) => buyKeyV7(s, playerId, face));
+  drawKeyV7(room: Room, playerId: string): StoreResult<null> {
+    return this.v7Op(room, (s) => drawKeyV7(s, playerId));
+  }
+
+  passBuyV7(room: Room, playerId: string): StoreResult<null> {
+    return this.v7Op(room, (s) => passBuyV7(s, playerId));
   }
 
   rollDieV7(room: Room, playerId: string): StoreResult<null> {

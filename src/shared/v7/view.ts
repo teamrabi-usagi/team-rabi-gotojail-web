@@ -11,6 +11,7 @@ import {
   type GameStateV7,
   type V7Card,
   type V7Composition,
+  type V7FaceDraw,
   type V7Phase,
   type V7PlayMode,
   type V7PlayerState,
@@ -26,7 +27,7 @@ export interface V7PlayerView {
   readonly prisonerNumber: number;
   /** 未払いを含まない刑期。 */
   readonly sentence: number;
-  /** 鍵の代金の未払い(ゲーム終了時に刑期へ足す)。 */
+  /** 出目カードの代金の未払い(1枚1年。ゲーム終了時に刑期へ足す)。 */
   readonly unpaid: number;
   /** ゲーム終了時に刑期へ足した未払い(game_end の表示用)。 */
   readonly paidAtEnd: number;
@@ -63,6 +64,12 @@ export interface V7View {
   readonly currentTurnId: string | null;
   /** このラウンドで配り残ったアウトの枚数(裏向き。種類は誰にも見せない)。 */
   readonly discardCount: number;
+  /** セーフ出目カードの山札の残り枚数(数字は誰にも見せない)。 */
+  readonly faceDeckCount: number;
+  /** buy フェーズで、いま引くかパスかを選ぶ人。 */
+  readonly buyTurnId: string | null;
+  readonly buyPassedIds: readonly string[];
+  readonly lastFaceDraw: V7FaceDraw | null;
   readonly players: readonly V7PlayerView[];
   readonly lastRoundSummary: V7RoundSummary | null;
   readonly roundResultReadyIds: readonly string[];
@@ -114,6 +121,10 @@ export function toV7View(state: GameStateV7, viewerPlayerId: string): V7View {
     playMode: state.playMode,
     currentTurnId: state.currentTurnId,
     discardCount: state.discardOuts.reduce((a, b) => a + b, 0),
+    faceDeckCount: state.faceDeck.length,
+    buyTurnId: state.buyTurnId,
+    buyPassedIds: [...state.buyPassedIds],
+    lastFaceDraw: state.lastFaceDraw,
     players: state.playerOrder.map((id) => toPlayerView(state.players[id] as V7PlayerState, viewerPlayerId)),
     lastRoundSummary: state.lastRoundSummary,
     roundResultReadyIds: [...state.roundResultReadyIds],

@@ -137,8 +137,10 @@ export interface ClientToServerEvents {
   'v7:flip': (payload: { index: number }) => void;
   /** ver7: やめる。 */
   'v7:stop': () => void;
-  /** ver7: OKの目を1つ買う(未払い+2年。ゲーム終了時に刑期へ足す)。 */
-  'v7:buyKey': (payload: { face: number }) => void;
+  /** ver7: 買うフェーズの自分の番に、出目カードを山札から1枚引く(未払い+1年。ゲーム終了時に刑期へ足す)。 */
+  'v7:buyKey': () => void;
+  /** ver7: 買うフェーズの自分の番にパスする(そのラウンドはもう引けない)。 */
+  'v7:passBuy': () => void;
   /** ver7: 12面ダイスを振る。 */
   'v7:roll': () => void;
 }

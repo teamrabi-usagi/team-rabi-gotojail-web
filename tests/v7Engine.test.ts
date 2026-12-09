@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceFromRoundEndV7,
-  buyKeyV7,
   compositionFor,
   createGameStateV7,
   decideWinnersV7,
+  drawKeyV7,
   finishRoundIfReadyV7,
   flipCardV7,
   markRoundResultReadV7,
+  passBuyV7,
   rollDieV7,
   stopV7,
   type GameStateV7,
@@ -41,6 +42,11 @@ const O0 = out(0);
 const O1 = out(1);
 const O2 = out(2);
 const G: V7Card = { kind: 'guard' };
+
+/** 買うフェーズを全員パスで終わらせて dice へ。 */
+function toDice(state: GameStateV7): void {
+  while (state.phase === 'buy') passBuyV7(state, state.buyTurnId!);
+}
 
 /** 指定の値を順に返す乱数(ダイス用)。 */
 function fixedRng(...values: number[]): () => number {
@@ -82,6 +88,7 @@ describe('ver7 setup and hands', () => {
     for (const id of ids) stopV7(s, id, 1);
     expect(ids.map((id) => player(s, id).extraOuts)).toEqual([1, 1, 0]);
     expect(s.lastRoundSummary!.players.map((p) => p.gotOut)).toEqual([true, true, false]);
+    toDice(s);
     for (const id of ids) rollDieV7(s, id, fixedRng(11.5 / 12));
     for (const id of ids) markRoundResultReadV7(s, id);
     advanceFromRoundEndV7(s, seededRng(2), 2);
@@ -97,6 +104,7 @@ describe('ver7 setup and hands', () => {
     flipCardV7(s, 'c', 0, 3);
     for (const id of ids) stopV7(s, id, 3);
     expect(s.lastRoundSummary!.players.map((p) => p.gotOut)).toEqual([false, false, true]);
+    toDice(s);
     for (const id of ids) rollDieV7(s, id, fixedRng(11.5 / 12));
     for (const id of ids) markRoundResultReadV7(s, id);
     advanceFromRoundEndV7(s, seededRng(3), 4);
@@ -105,6 +113,7 @@ describe('ver7 setup and hands', () => {
     // 3R: 誰も減刑しなくても、累計トップの c がまた1枚もらう。4Rの手札に持ち越す。
     for (const id of ids) stopV7(s, id, 5);
     expect(s.lastRoundSummary!.players.map((p) => p.gotOut)).toEqual([false, false, true]);
+    toDice(s);
     for (const id of ids) rollDieV7(s, id, fixedRng(11.5 / 12));
     for (const id of ids) markRoundResultReadV7(s, id);
     advanceFromRoundEndV7(s, seededRng(4), 6);
@@ -116,8 +125,7 @@ describe('ver7 setup and hands', () => {
 
   it('gives no out while nobody has any total relief, and ignores unpaid key costs', () => {
     const s = newGame();
-    buyKeyV7(s, 'a', 5);
-    buyKeyV7(s, 'a', 6);
+    player(s, 'a').unpaid = 2;
     for (const id of ids) stopV7(s, id, 1);
     expect(ids.map((id) => player(s, id).extraOuts)).toEqual([0, 0, 0]);
 
@@ -240,7 +248,7 @@ describe('ver7 round end, release and dice', () => {
     flipCardV7(s, 'c', 0, 1);
     flipCardV7(s, 'c', 1, 1);
     flipCardV7(s, 'c', 2, 1);
-    expect(s.phase).toBe('dice');
+    expect(s.phase).toBe('buy');
     expect(player(s, 'a').sentence).toBe(37);
     expect(player(s, 'b').sentence).toBe(40);
     expect(player(s, 'c').sentence).toBe(40);
@@ -256,22 +264,23 @@ describe('ver7 round end, release and dice', () => {
     expect(player(s, 'a').status).toBe('timeout');
   });
 
-  it('buys OK faces for 2 unpaid years each and unlocks on a matching roll', () => {
+  it('draws an OK face for 1 unpaid year in the buy phase and unlocks on a matching roll', () => {
     const s = newGame();
-    expect(buyKeyV7(s, 'a', 1).ok).toBe(false); // もうOK
-    expect(buyKeyV7(s, 'a', 13).ok).toBe(false);
-    expect(buyKeyV7(s, 'a', 7).ok).toBe(true);
+    for (const id of ids) stopV7(s, id, 1);
+    expect(s.phase).toBe('buy');
+    s.faceDeck.push(7);
+    expect(drawKeyV7(s, 'a').ok).toBe(true);
     expect(player(s, 'a').okFaces).toEqual([1, 7]);
     expect(player(s, 'a').sentence).toBe(40);
-    expect(player(s, 'a').unpaid).toBe(2);
-    expect(toV7View(s, 'b').players.find((p) => p.playerId === 'a')).toMatchObject({ sentence: 40, unpaid: 2 });
-    for (const id of ids) stopV7(s, id, 1);
+    expect(player(s, 'a').unpaid).toBe(1);
+    expect(toV7View(s, 'b').players.find((p) => p.playerId === 'a')).toMatchObject({ sentence: 40, unpaid: 1 });
+    toDice(s);
     expect(s.phase).toBe('dice');
-    // 7 の目: (7-1)/12 、2 の目: 1/12 、5 の目
+    expect(drawKeyV7(s, 'a').ok).toBe(false);
+    // 7 の目: (7-1)/12 、2 の目: 1/12
     expect(rollDieV7(s, 'a', fixedRng(6.5 / 12)).ok).toBe(true);
     expect(player(s, 'a').cuffed).toBe(false);
     expect(rollDieV7(s, 'a', fixedRng(0)).ok).toBe(false);
-    expect(buyKeyV7(s, 'a', 3).ok).toBe(false);
     rollDieV7(s, 'b', fixedRng(1.5 / 12)); // 2 = 囚人2番
     expect(player(s, 'b').cuffed).toBe(false);
     expect(s.phase).toBe('dice');
@@ -309,7 +318,7 @@ describe('ver7 round end, release and dice', () => {
     for (const id of ids) stopV7(s, id, 1);
     expect(player(s, 'a').sentence).toBe(0);
     expect(s.winnerIds).toBeNull();
-    expect(s.phase).toBe('dice');
+    expect(s.phase).toBe('buy');
   });
 
   it('after round 4, the uncuffed player with the fewest years wins', () => {
@@ -348,8 +357,9 @@ describe('ver7 unpaid key cost', () => {
     for (const id of ids) stopV7(s, id, 1);
     expect(player(s, 'a').sentence).toBe(0);
     expect(s.winnerIds).toBeNull();
-    expect(s.phase).toBe('dice');
+    expect(s.phase).toBe('buy');
 
+    toDice(s);
     for (const id of ids) if (player(s, id).cuffed) rollDieV7(s, id, fixedRng(11.5 / 12)); // 12: 誰もOKでない
     for (const id of ids) markRoundResultReadV7(s, id);
     advanceFromRoundEndV7(s, seededRng(2), 2);
@@ -384,6 +394,7 @@ describe('ver7 unpaid key cost', () => {
     player(s, 'a').unpaid = 2;
     player(s, 'b').sentence = 0;
     for (const id of ids) stopV7(s, id, 1);
+    toDice(s);
     rollDieV7(s, 'a', fixedRng(0)); // 1 = 囚人1番
     rollDieV7(s, 'b', fixedRng(1.5 / 12)); // 2 = 囚人2番
     rollDieV7(s, 'c', fixedRng(0));
@@ -414,12 +425,13 @@ describe('ver7 unpaid key cost', () => {
 
   it('does not add the unpaid years before the game ends', () => {
     const s = newGame();
-    buyKeyV7(s, 'a', 5);
     for (const id of ids) stopV7(s, id, 1);
+    drawKeyV7(s, 'a');
+    toDice(s);
     for (const id of ids) rollDieV7(s, id, fixedRng(11.5 / 12));
     for (const id of ids) markRoundResultReadV7(s, id);
     advanceFromRoundEndV7(s, seededRng(1), 2);
     expect(s.roundNo).toBe(2);
-    expect(player(s, 'a')).toMatchObject({ sentence: 40, unpaid: 2, paidAtEnd: 0 });
+    expect(player(s, 'a')).toMatchObject({ sentence: 40, unpaid: 1, paidAtEnd: 0 });
   });
 });

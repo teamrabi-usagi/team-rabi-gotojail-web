@@ -201,7 +201,8 @@ export function registerSocketHandlers(
     };
     socket.on('v7:flip', (payload) => void onV7((room, id) => gameManager.flipCardV7(room, id, Number(payload?.index)))());
     socket.on('v7:stop', () => void onV7((room, id) => gameManager.stopV7(room, id))());
-    socket.on('v7:buyKey', (payload) => void onV7((room, id) => gameManager.buyKeyV7(room, id, Number(payload?.face)))());
+    socket.on('v7:buyKey', () => void onV7((room, id) => gameManager.drawKeyV7(room, id))());
+    socket.on('v7:passBuy', () => void onV7((room, id) => gameManager.passBuyV7(room, id))());
     socket.on('v7:roll', () => void onV7((room, id) => gameManager.rollDieV7(room, id))());
 
     socket.on('room:removeCpu', async (payload) => {

@@ -52,7 +52,7 @@ export function startCpuDriver(
 ): () => void {
   const rng = gameManager.getRng();
   const delayMs = options.delayMs ?? ((action: CpuAction | V7CpuAction, r: Rng) =>
-    action.type === 'buyKey' || action.type === 'roll' || (action.type === 'flip' && 'index' in action)
+    action.type === 'buyKey' || action.type === 'passBuy' || action.type === 'roll' || (action.type === 'flip' && 'index' in action)
       ? v7CpuActionDelayMs(action as V7CpuAction, r)
       : cpuActionDelayMs(action as CpuAction, r));
   const v7Slots = new Map<string, V7CpuSlot>();
@@ -91,7 +91,10 @@ export function startCpuDriver(
         ok = gameManager.stopV7(room, cpu.id).ok;
         break;
       case 'buyKey':
-        ok = gameManager.buyKeyV7(room, cpu.id, action.face).ok;
+        ok = gameManager.drawKeyV7(room, cpu.id).ok;
+        break;
+      case 'passBuy':
+        ok = gameManager.passBuyV7(room, cpu.id).ok;
         break;
       case 'roll':
         ok = gameManager.rollDieV7(room, cpu.id).ok;

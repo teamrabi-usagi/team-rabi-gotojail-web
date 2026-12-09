@@ -89,7 +89,7 @@ const RULES_LABELS: Readonly<Record<RulesVersion, string>> = {
 
 const RULES_NOTES: Readonly<Record<RulesVersion, string>> = {
   6: '刑期トークンを受け取らないように、ボムを避けてセーフをめくる。4ラウンドで刑期が一番少ない人の勝ち。',
-  7: '刑期40年から。手札のどこからでもめくって減刑を積み、同じ種類のアウトを2枚めくったら0。ラウンドの後は12面ダイスで手錠外し。手錠を外して刑期が一番少ない人の勝ち。',
+  7: '刑期40年から。手札のどこからでもめくって減刑を積み、同じ種類のアウトを2枚めくったら0。ラウンドの後は出目カード(OKの目)を手番順に山札から引いて(1枚刑期1年、ゲーム終了時に払う)、12面ダイスで手錠外し。手錠を外して刑期が一番少ない人の勝ち。',
 };
 
 const V7_MODE_LABELS: Readonly<Record<V7PlayMode, string>> = {

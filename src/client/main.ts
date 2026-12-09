@@ -115,7 +115,8 @@ function showV7View(view: V7View): void {
     {
       onFlip: (index) => socket.emit('v7:flip', { index }),
       onStop: () => socket.emit('v7:stop'),
-      onBuyKey: (face) => socket.emit('v7:buyKey', { face }),
+      onBuyKey: () => socket.emit('v7:buyKey'),
+      onPassBuy: () => socket.emit('v7:passBuy'),
       onRoll: () => socket.emit('v7:roll'),
       onRead: () => socket.emit('game:roundResult:read'),
       onNextGameReady: () => socket.emit('game:nextGame:ready'),

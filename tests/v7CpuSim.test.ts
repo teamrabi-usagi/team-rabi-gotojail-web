@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceFromRoundEndV7,
-  buyKeyV7,
+  drawKeyV7,
   createGameStateV7,
   finishRoundIfReadyV7,
   flipCardV7,
   markRoundResultReadV7,
+  passBuyV7,
   rollDieV7,
   stopV7,
   V7_TOTAL_ROUNDS,
@@ -54,7 +55,9 @@ function playV7CpuGame(levels: readonly CpuLevel[], rng: Rng, mode: V7PlayMode =
         case 'stop':
           return stopV7(state, id, now).ok;
         case 'buyKey':
-          return buyKeyV7(state, id, action.face).ok;
+          return drawKeyV7(state, id).ok;
+        case 'passBuy':
+          return passBuyV7(state, id).ok;
         case 'roll':
           return rollDieV7(state, id, rng).ok;
         case 'readRoundResult':
@@ -85,10 +88,24 @@ describe('ver7 CPU games run to the end', () => {
     }
   }
 
-  it('normal buys one key before the first dice; hard buys two in a 3-player game', () => {
-    const state = playV7CpuGame(['normal', 'hard', 'easy'], seededRng(5));
-    expect(state.players.cpu0!.keysBought).toBeGreaterThanOrEqual(1);
-    expect(state.players.cpu1!.keysBought).toBeGreaterThanOrEqual(2);
+  it('normal draws one face card in the first buy phase; hard draws two', () => {
+    const rng = seededRng(5);
+    const state = createGameStateV7(['n', 'h', 'e'], rng, 0, 'turn');
+    const levels: Record<string, CpuLevel> = { n: 'normal', h: 'hard', e: 'easy' };
+    const memories = new Map<string, V7CpuMemory>(['n', 'h', 'e'].map((id) => [id, createV7CpuMemory()]));
+    for (const id of ['n', 'h', 'e']) stopV7(state, id, 1);
+    expect(state.phase).toBe('buy');
+    while (state.phase === 'buy') {
+      const id = state.buyTurnId!;
+      const action = decideV7CpuAction({ playerId: id, level: levels[id]!, view: toV7View(state, id), memory: memories.get(id)!, rng });
+      if (action?.type === 'buyKey') drawKeyV7(state, id);
+      else if (action?.type === 'passBuy') passBuyV7(state, id);
+      else throw new Error(`unexpected ${action?.type}`);
+    }
+    expect(state.players.n!.keysBought).toBe(1);
+    expect(state.players.h!.keysBought).toBe(2);
+    expect(state.players.e!.keysBought).toBeLessThanOrEqual(2);
+    expect(state.players.h!.unpaid).toBe(2);
   });
 });
 

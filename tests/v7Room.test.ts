@@ -47,6 +47,9 @@ describe('server: a ver7 game with 1 human + 2 CPUs over sockets', () => {
         const hidden = self.cards.findIndex((c) => c.hidden);
         if (self.forcedFlip || self.pending === 0) client.emit('v7:flip', { index: hidden });
         else client.emit('v7:stop');
+      } else if (view.phase === 'buy' && view.buyTurnId === me) {
+        if (self.keysBought === 0) client.emit('v7:buyKey');
+        else client.emit('v7:passBuy');
       } else if (view.phase === 'dice' && self.cuffed && !self.rolled) {
         client.emit('v7:roll');
       } else if (view.phase === 'round_end' && !view.roundResultReadyIds.includes(me)) {

@@ -2,12 +2,14 @@
  * ver7(インカの黄金風)のルール層。GameStateV7を直接書き換える関数群(純粋TS、DOM非依存)。
  * 典拠: Notion ver7-draft。ver6(src/shared/game/*)とは状態も関数も共有しない。
  *
- * 流れ: round_active(手番順に1枚ずつ、または全員同時にめくる) → dice(手錠が付いている人がダイスを振る) → round_end(全員が読んだら次へ)
- *       → 次のラウンド / game_end。誰かが刑期0年で手錠も外れていれば、dice を飛ばして round_end の後に game_end。
+ * 流れ: round_active(手番順に1枚ずつ、または全員同時にめくる) → buy(手錠が付いている人が手番順に出目カードを引くかパス)
+ *       → dice(手錠が付いている人がダイスを振る) → round_end(全員が読んだら次へ)
+ *       → 次のラウンド / game_end。誰かが刑期0年で手錠も外れていれば、buy と dice を飛ばして round_end の後に game_end。
  * アウトは5種類×6枚の共通の山。毎ラウンドの始めにシャッフルして各自に4枚(+もらった枚数)配り、余りは裏向きの捨て札(枚数だけ公開)。
  * そのラウンドにすでにめくった種類のアウトをもう1枚めくったらアウト(減刑0)。違う種類ならセーフ。
  * 各ラウンドの終わりに累計の減刑が一番多い人(同点は全員、0年は対象外)はアウトを1枚もらい、以後のラウンドの配る枚数にずっと足す。
- * 鍵(OKの目)の代金は買った瞬間には刑期へ足さず「未払い」に貯め、game_end に入るときにまとめて刑期へ足す。
+ * セーフ出目カード(OKの目)は1〜12が3セットの山札。ゲーム開始時に各自の囚人番号のカードを抜き、残りをシャッフルして裏向きの山札にする。
+ * 買うフェーズで刑期1年を払って1枚引き、その数字がOKの目になる。代金は「未払い」に貯め、game_end に入るときにまとめて刑期へ足す。
  */
 
 import type { Rng } from '../types.js';
@@ -19,8 +21,15 @@ export const V7_STARTING_SENTENCE = 40;
 export const V7_ROUND_TIMER_SECONDS = 300;
 /** 毎ラウンド各自に配るアウトの基本枚数(累計の減刑トップでもらった枚数を足す)。 */
 export const V7_BASE_OUTS = 4;
-/** OKの目を1つ増やすのに払う刑期(年)。未払いとして記録し、ゲーム終了時に刑期へ足す。 */
-export const V7_KEY_COST = 2;
+/** セーフ出目カードを1枚引くのに払う刑期(年)。未払いとして記録し、ゲーム終了時に刑期へ足す。 */
+export const V7_KEY_COST = 1;
+/** セーフ出目カードの山札のセット数(1〜12が各この枚数)。 */
+export const V7_FACE_CARD_SETS = 3;
+/**
+ * 引いた数字をもう持っていたとき。true: そのカードは捨てて無料で引き直す(山札が尽きたらそこまで) / false: 引き直さずムダになる。
+ * (オーナー仮置き。ここ1か所で切り替える)
+ */
+export const V7_REDRAW_DUPLICATE_FACE = true;
 export const V7_DIE_FACES = 12;
 /** 看守カードの次にめくった1枚が減刑か、ペアにならないアウトなら、仮の減刑に足す年数。 */
 export const V7_GUARD_BONUS = 1;
@@ -50,7 +59,7 @@ export type V7Card =
   | { readonly kind: 'out'; readonly art: number }
   | { readonly kind: 'guard' };
 
-export type V7Phase = 'round_active' | 'dice' | 'round_end' | 'game_end';
+export type V7Phase = 'round_active' | 'buy' | 'dice' | 'round_end' | 'game_end';
 
 /** playing: まだめくれる / stopped: やめた(めくる減刑が残っていない場合も) / out: 同じ種類のアウト2枚 / timeout: 時間切れで確定。 */
 export type V7Status = 'playing' | 'stopped' | 'out' | 'timeout';
@@ -72,13 +81,14 @@ export interface V7PlayerState {
    * 未払いを打ち消すところ(刑期+未払い=0)まで減る(=マイナスもありうる)。
    */
   sentence: number;
-  /** 鍵の代金の未払い(年)。ゲーム終了時に刑期へ足して0にする。 */
+  /** 出目カードの代金の未払い(年)。ゲーム終了時に刑期へ足して0にする。 */
   unpaid: number;
   /** ゲーム終了時に刑期へ足した未払い(表示用。それまでは0)。 */
   paidAtEnd: number;
   cuffed: boolean;
-  /** ダイスでこの目が出たら手錠が外れる(昇順)。最初は自分の囚人番号だけ。 */
+  /** ダイスでこの目が出たら手錠が外れる(昇順)。最初は自分の囚人番号だけ。手錠が外れても返さない。 */
   okFaces: number[];
+  /** 代金を払って出目カードを引いた回数(引き直しは数えない)。 */
   keysBought: number;
   /** これまでのラウンドで確定した減刑の合計(表示用)。 */
   totalRelief: number;
@@ -108,7 +118,7 @@ export interface V7RoundPlayerSummary {
   readonly status: V7Status;
   readonly sentenceBefore: number;
   readonly sentenceAfter: number;
-  /** ジャッジ時点の未払い(ダイスの前に買い足した分は unpaid を見る)。 */
+  /** ジャッジ時点の未払い(その後の買うフェーズで引いた分は unpaid を見る)。 */
   readonly unpaid: number;
   readonly hand: readonly V7Card[];
   readonly flipOrder: readonly number[];
@@ -128,6 +138,12 @@ export interface V7RoundSummary {
   releasedIds: string[];
 }
 
+export interface V7FaceDraw {
+  readonly playerId: string;
+  readonly drawn: readonly number[];
+  readonly got: number | null;
+}
+
 export interface GameStateV7 {
   readonly rulesVersion: 7;
   readonly playerOrder: readonly string[];
@@ -143,6 +159,14 @@ export interface GameStateV7 {
   currentTurnId: string | null;
   /** このラウンドで配り残ったアウトの種類ごとの枚数(裏向き。サーバーだけが持ち、ビューには合計枚数だけ出す)。 */
   discardOuts: number[];
+  /** セーフ出目カードの山札(末尾から引く。裏向きでサーバーだけが持ち、ビューには枚数だけ出す)。 */
+  faceDeck: number[];
+  /** buy フェーズで、いま引くかパスかを選ぶ人(それ以外ではnull)。 */
+  buyTurnId: string | null;
+  /** このラウンドの buy フェーズでパスした人(もう引けない)。 */
+  buyPassedIds: string[];
+  /** 直前に引いた出目カード(表示用)。drawn は引いた順(持っていて捨てた分も含む)、got はOKの目になった数字(ムダならnull)。 */
+  lastFaceDraw: V7FaceDraw | null;
   roundResultReadyIds: string[];
   nextGameReadyIds: string[];
   winnerIds: readonly string[] | null;
@@ -174,7 +198,7 @@ export function reliefYearsForRound(roundNo: number): number[] {
 
 /**
  * 累計の減刑が一番多い人(同点なら全員)。誰も減刑していない(最大0年)なら誰もいない。
- * 累計の減刑は確定した減刑の合計だけで、鍵の代金(未払い)は関係ない。
+ * 累計の減刑は確定した減刑の合計だけで、出目カードの代金(未払い)は関係ない。
  */
 export function topTotalReliefIds(players: readonly { playerId: string; totalRelief: number }[]): string[] {
   const max = Math.max(...players.map((p) => p.totalRelief));
@@ -281,12 +305,28 @@ export function createGameStateV7(
     playMode,
     currentTurnId: null,
     discardOuts: Array.from({ length: V7_OUT_TYPE_COUNT }, () => 0),
+    faceDeck: [],
+    buyTurnId: null,
+    buyPassedIds: [],
+    lastFaceDraw: null,
     roundResultReadyIds: [],
     nextGameReadyIds: [],
     winnerIds: null,
   };
   startRoundV7(state, rng, now);
+  state.faceDeck = shuffle(buildFaceDeck(playersInOrder(state).map((p) => p.prisonerNumber)), rng);
   return state;
+}
+
+/** セーフ出目カード(1〜12 × V7_FACE_CARD_SETS)から、各自が最初に取る囚人番号のカードを1枚ずつ抜いたもの(シャッフル前)。 */
+export function buildFaceDeck(takenFaces: readonly number[]): number[] {
+  const deck: number[] = [];
+  for (let f = 1; f <= V7_DIE_FACES; f++) for (let k = 0; k < V7_FACE_CARD_SETS; k++) deck.push(f);
+  for (const f of takenFaces) {
+    const at = deck.indexOf(f);
+    if (at >= 0) deck.splice(at, 1);
+  }
+  return deck;
 }
 
 function playersInOrder(state: GameStateV7): V7PlayerState[] {
@@ -510,33 +550,94 @@ export function finishRoundIfReadyV7(state: GameStateV7, now: number, timedOut: 
     state.winnerIds = releasedIds;
     state.phase = 'round_end';
   } else {
-    state.phase = 'dice';
-    finishDiceIfReady(state);
+    startBuyPhase(state);
   }
   return true;
 }
 
-/** OKの目を1つ買う(代金2年は未払いに記録し、ゲーム終了時に刑期へ足す)。手錠が付いていて、まだこのダイスを振っていない間ならいつでも。 */
-export function buyKeyV7(state: GameStateV7, playerId: string, face: number): V7Result {
-  if (state.phase === 'game_end') return fail('INVALID_PHASE', 'ゲームは終わっています');
+/** 買うフェーズで引ける人(手錠が付いていて、このラウンドまだパスしていない)。 */
+function canStillBuy(state: GameStateV7, p: V7PlayerState): boolean {
+  return p.cuffed && !state.buyPassedIds.includes(p.playerId);
+}
+
+/**
+ * 囚人番号の順で start 番目(その人を含む)から、まだ引ける人を探して buyTurnId にする。
+ * 誰もいない、または山札が尽きていたら dice へ。
+ */
+function setBuyTurnFrom(state: GameStateV7, start: number): void {
+  const order = playersByPrisonerNumber(state);
+  if (state.faceDeck.length > 0) {
+    for (let k = 0; k < order.length; k++) {
+      const p = order[(start + k) % order.length] as V7PlayerState;
+      if (canStillBuy(state, p)) {
+        state.buyTurnId = p.playerId;
+        return;
+      }
+    }
+  }
+  state.buyTurnId = null;
+  state.phase = 'dice';
+  finishDiceIfReady(state);
+}
+
+/** 買うフェーズに入る。そのラウンドの最初の手番の人(V7_FIRST_TURN_RULE)から囚人番号の順。同時モードでも手番順。 */
+function startBuyPhase(state: GameStateV7): void {
+  state.phase = 'buy';
+  state.buyPassedIds = [];
+  state.lastFaceDraw = null;
+  const n = state.playerOrder.length;
+  const rule: string = V7_FIRST_TURN_RULE;
+  setBuyTurnFrom(state, rule === 'rotateByRound' ? (Math.max(1, state.roundNo) - 1) % n : 0);
+}
+
+function advanceBuyTurn(state: GameStateV7, fromId: string): void {
+  const at = playersByPrisonerNumber(state).findIndex((p) => p.playerId === fromId);
+  setBuyTurnFrom(state, at + 1);
+}
+
+function checkBuyTurn(state: GameStateV7, playerId: string): V7PlayerState | Failure {
+  if (state.phase !== 'buy') return fail('INVALID_PHASE', '出目カードを買うフェーズではありません');
   const p = getPlayer(state, playerId);
   if (p === undefined) return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
-  if (!p.cuffed) return fail('NOT_CUFFED', '手錠はもう外れています');
-  if (p.rolled) return fail('ALREADY_ROLLED', 'もうダイスを振りました');
-  if (!Number.isInteger(face) || face < 1 || face > V7_DIE_FACES || p.okFaces.includes(face)) {
-    return fail('INVALID_FACE', 'その目は選べません');
-  }
-  p.okFaces.push(face);
-  p.okFaces.sort((a, b) => a - b);
+  if (state.buyTurnId !== playerId) return fail('NOT_YOUR_TURN', 'あなたが選ぶ番ではありません');
+  return p;
+}
+
+/**
+ * 出目カードを1枚引く(代金1年は未払いに記録し、ゲーム終了時に刑期へ足す)。買うフェーズの自分の番だけ。
+ * 引いた数字をもう持っていたら V7_REDRAW_DUPLICATE_FACE に従う(捨てて無料で引き直す/ムダになる)。引いたら次の人の番。
+ */
+export function drawKeyV7(state: GameStateV7, playerId: string): V7Result {
+  const p = checkBuyTurn(state, playerId);
+  if ('ok' in p) return p;
+  if (state.faceDeck.length === 0) return fail('FACE_DECK_EMPTY', '出目カードの山札がもうありません');
   p.unpaid += V7_KEY_COST;
   p.keysBought += 1;
+  const drawn: number[] = [];
+  let got: number | null = null;
+  while (state.faceDeck.length > 0) {
+    const face = state.faceDeck.pop() as number;
+    drawn.push(face);
+    if (!p.okFaces.includes(face)) {
+      got = face;
+      p.okFaces.push(face);
+      p.okFaces.sort((a, b) => a - b);
+      break;
+    }
+    if (!V7_REDRAW_DUPLICATE_FACE) break;
+  }
+  state.lastFaceDraw = { playerId, drawn, got };
+  advanceBuyTurn(state, playerId);
   return { ok: true };
 }
 
-/** 買う目を決めていないとき(CPUなど)用: まだOKでない一番小さい目。 */
-export function firstFreeFace(okFaces: readonly number[]): number | null {
-  for (let f = 1; f <= V7_DIE_FACES; f++) if (!okFaces.includes(f)) return f;
-  return null;
+/** パス。このラウンドの買うフェーズではもう引けない。全員がパスしたら(山札が尽きても) dice へ。 */
+export function passBuyV7(state: GameStateV7, playerId: string): V7Result {
+  const p = checkBuyTurn(state, playerId);
+  if ('ok' in p) return p;
+  state.buyPassedIds.push(playerId);
+  advanceBuyTurn(state, playerId);
+  return { ok: true };
 }
 
 /** 12面ダイスを振る。OKの目が出たら手錠が外れる。 */

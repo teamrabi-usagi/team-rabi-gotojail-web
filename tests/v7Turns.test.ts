@@ -146,7 +146,7 @@ describe('ver7 turn order', () => {
     expect(s.currentTurnId).toBe('a');
     expect(s.phase).toBe('round_active');
     expect(stopV7(s, 'a', 1).ok).toBe(true);
-    expect(s.phase).toBe('dice');
+    expect(s.phase).toBe('buy');
     expect(s.currentTurnId).toBeNull();
     expect(s.lastRoundSummary!.players.map((p) => p.relief)).toEqual([4, 0, 0]);
   });
@@ -161,7 +161,7 @@ describe('ver7 turn order', () => {
     expect(s.currentTurnId).toBe('a');
     flipCardV7(s, 'a', 2, 1);
     expect(player(s, 'a').status).toBe('out');
-    expect(s.phase).toBe('dice');
+    expect(s.phase).toBe('buy');
   });
 
   it('simultaneous mode keeps the hourglass and has no turns', () => {
