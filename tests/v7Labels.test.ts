@@ -1,25 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import type { V7Card } from '../src/shared/v7/engine.js';
-import { flippedOutNames, flippedOutsText, outsBreakdownText } from '../src/shared/v7/labels.js';
-
-const out = (art: number): V7Card => ({ kind: 'out', art });
+import { compositionFor } from '../src/shared/v7/engine.js';
+import { compositionText, outsBreakdownText, outsProgressText } from '../src/shared/v7/labels.js';
 
 describe('ver7 labels', () => {
-  it('lists the flipped out kinds in flip order, skipping relief/guard and face-down cards', () => {
-    const cards: (V7Card | null)[] = [out(2), { kind: 'relief', years: 3 }, null, out(1), { kind: 'guard' }];
-    expect(flippedOutNames(cards, [3, 1, 0, 4])).toEqual(['警報', '番犬']);
-    expect(flippedOutsText(cards, [3, 1, 0, 4])).toBe('めくったアウト：警報・番犬');
+  it('shows the flipped outs out of 3', () => {
+    expect(outsProgressText(0)).toBe('アウト 0/3');
+    expect(outsProgressText(2)).toBe('アウト 2/3');
   });
 
-  it('says なし before any out is flipped, and never prints undefined', () => {
-    const text = flippedOutsText([null, { kind: 'relief', years: 1 }], [1]);
-    expect(text).toBe('めくったアウト：なし');
-    expect(text).not.toContain('undefined');
+  it('shows how many of the hand outs are double outs', () => {
+    expect(outsBreakdownText({ outs: 3, doubleOuts: 0 })).toBe('アウト3枚');
+    expect(outsBreakdownText({ outs: 4, doubleOuts: 1 })).toBe('アウト4枚(うち2アウト1枚)');
   });
 
-  it('splits the hand outs into the base 4 and the received ones', () => {
-    expect(outsBreakdownText(4)).toBe('アウト4枚(基本4＋もらった0)');
-    expect(outsBreakdownText(6)).toBe('アウト6枚(基本4＋もらった2)');
-    expect(outsBreakdownText(3)).toBe('アウト3枚(基本3＋もらった0)');
+  it('writes the whole hand: relief years, the guard and the outs', () => {
+    expect(compositionText(compositionFor(1, 0))).toBe('減刑1・2・3年 / 看守1枚 / アウト3枚');
+    expect(compositionText(compositionFor(2, 3))).toBe('減刑2・3・4年 / 看守1枚 / アウト4枚(うち2アウト2枚)');
+    expect(compositionText(compositionFor(1, 0))).not.toContain('undefined');
   });
 });

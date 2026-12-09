@@ -1,7 +1,7 @@
 /**
  * ver7(インカの黄金風)のゲーム画面。サーバーから届く本人視点のビュー(`v7:view`)だけで描く。
- * - round_active: 各席に囚人番号・刑期・未払い(出目カードの代金。1枚1年、ゲーム終了時に刑期へ足す)・もらったアウトの枚数・手錠・OKの目・手札。自分の手札は裏のまま、どこからでもクリックでめくる。
- *   手番順のときは自分の手番だけめくれる/やめられる(いま誰の手番かをヘッダーと席に出す)。配り残りのアウトは裏向きの捨て札として枚数だけ出す。
+ * - round_active: 各席に囚人番号・刑期・未払い(出目カードの代金。1枚1年、ゲーム終了時に刑期へ足す)・もらったアウトの数・手錠・OKの目・アウト n/3・手札。自分の手札は裏のまま、どこからでもクリックでめくる。
+ *   手番順のときは自分の手番だけめくれる/やめられる(いま誰の手番かをヘッダーと席に出す)。
  * - buy / dice / round_end: ジャッジのオーバーレイ(そのラウンドの減刑・アウト・ダイス)。buy では手錠が付いている人が手番順に
  *   出目カードを山札から1枚引く(1年)かパス(いま誰の番か・直前に引いた数字を出す)。dice で手錠が付いている人が振る。
  *   全員が振り終わると「読んだ」の確認欄が出る(ver6と同じ作法)。
@@ -10,7 +10,7 @@
  */
 
 import type { V7Card } from '../../shared/v7/engine.js';
-import { flippedOutsText, outsBreakdownText } from '../../shared/v7/labels.js';
+import { compositionText, outsProgressText } from '../../shared/v7/labels.js';
 import type { V7PlayerView, V7View } from '../../shared/v7/view.js';
 import { v7CardArtSvg } from './v7CardArt.js';
 import { buildReadyPanel } from './readyPanel.js';
@@ -47,14 +47,6 @@ function who(view: V7View, ctx: V7Context, playerId: string): string {
   return playerId === view.viewerPlayerId ? 'あなた' : (ctx.names.get(playerId) ?? '(不明なプレイヤー)');
 }
 
-/** 本人にも見えている(めくった)札だけから「めくったアウト：…」を作る。 */
-function seatFlippedOutsText(p: V7PlayerView): string {
-  return flippedOutsText(
-    p.cards.map((c) => (c.hidden ? null : c.card)),
-    p.flipOrder,
-  );
-}
-
 function isMyTurn(view: V7View): boolean {
   return view.playMode !== 'turn' || view.currentTurnId === view.viewerPlayerId;
 }
@@ -62,13 +54,13 @@ function isMyTurn(view: V7View): boolean {
 function statusText(view: V7View, p: V7PlayerView): string {
   switch (p.status) {
     case 'out':
-      return `💥アウト(同じ種類が2枚。減刑0) / ${seatFlippedOutsText(p)}`;
+      return `💥アウト(${outsProgressText(p.outs)}。減刑0)`;
     case 'stopped':
       return `✋やめた(減刑${p.pending}年)`;
     case 'timeout':
       return `⌛時間切れ(減刑${p.pending}年)`;
     case 'playing':
-      return `仮の減刑 ${p.pending}年 / ${seatFlippedOutsText(p)}${p.forcedFlip ? ' 👮看守!次の1枚を必ずめくる' : ''}`;
+      return `仮の減刑 ${p.pending}年 / ${outsProgressText(p.outs)}${p.forcedFlip ? ' 👮看守!次の1枚を必ずめくる' : ''}`;
   }
 }
 
@@ -123,13 +115,10 @@ function renderSeat(view: V7View, ctx: V7Context, p: V7PlayerView, callbacks: V7
   head.appendChild(el('span', 'v7-sentence', `刑期 ${p.sentence}年`));
   seat.appendChild(head);
   seat.appendChild(el('div', 'v7-seat-line v7-unpaid', `未払い ${p.unpaid}年(出目カードの代金。1枚${view.keyCost}年、ゲーム終了時に刑期へ足す)`));
-  seat.appendChild(el('div', 'v7-seat-line', `もらったアウト ${p.extraOuts}枚(累計の減刑トップでもらう。毎ラウンド配る枚数に足す)`));
+  seat.appendChild(el('div', 'v7-seat-line', `もらったアウト ${p.extraOuts}つ(累計の減刑トップでもらう。毎ラウンド手札に足す。8枚を超える分は2アウトに)`));
   seat.appendChild(el('div', 'v7-seat-line', cuffText(p)));
   seat.appendChild(el('div', 'v7-seat-line', statusText(view, p)));
-  const comp = p.composition;
-  seat.appendChild(
-    el('div', 'v7-seat-line v7-seat-comp', `手札: 減刑${comp.reliefYears.join('・')}年 / 看守${comp.guards}枚 / ${outsBreakdownText(comp.outs)}${isSelf ? '(種類は見えない)' : ''}`),
-  );
+  seat.appendChild(el('div', 'v7-seat-line v7-seat-comp', `手札: ${compositionText(p.composition)}`));
   seat.appendChild(renderCards(view, p, callbacks));
   return seat;
 }
@@ -183,7 +172,7 @@ function renderControls(view: V7View, me: V7PlayerView, callbacks: V7Callbacks):
     line = `いまは囚人${current?.prisonerNumber ?? '?'}番の手番です。自分の手番を待っています…`;
   } else if (me.status === 'playing') {
     line = me.forcedFlip
-      ? '👮 看守!どれか1枚を必ずめくってください(アウトのペアでなければ+1年)'
+      ? '👮 看守!どれか1枚を必ずめくってください(減刑なら+1年。アウトなら普通にアウト)'
       : view.playMode === 'turn'
         ? '▶ あなたの手番!手札のどれか1枚をクリックしてめくるか、ここでやめてください'
         : '自分の手札のどれか1枚をクリックしてめくるか、ここでやめてください';
@@ -296,8 +285,8 @@ function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
     if (p === undefined) continue;
     const box = el('div', 'judge-player-hand');
     const result =
-      (row.status === 'out' ? `💥同じ種類のアウト2枚 → 減刑0` : `減刑${row.relief}年${row.status === 'timeout' ? ' ⌛時間切れ' : ''}`) +
-      ` / ${flippedOutsText(row.hand, row.flipOrder)}`;
+      (row.status === 'out' ? `💥アウト3つ → 減刑0` : `減刑${row.relief}年${row.status === 'timeout' ? ' ⌛時間切れ' : ''}`) +
+      ` / ${outsProgressText(row.outs)}`;
     box.appendChild(el('div', 'judge-player-name', `囚人${p.prisonerNumber}番 ${who(view, ctx, p.playerId)}: ${result} 刑期 ${row.sentenceBefore} → ${row.sentenceAfter}年`));
     const cards = el('div', 'judge-cards');
     row.hand.forEach((c, i) => {
@@ -305,7 +294,7 @@ function syncJudge(view: V7View, ctx: V7Context, callbacks: V7Callbacks): void {
       cards.appendChild(cardEl(c, { mini: true, flipped: order < 0, ...(order >= 0 ? { order: order + 1 } : {}) }));
     });
     box.appendChild(cards);
-    if (row.gotOut) box.appendChild(el('div', 'v7-dice-line', '🎴 累計の減刑トップ!アウトを1枚もらう(この先ずっと手札に入る)'));
+    if (row.gotOut) box.appendChild(el('div', 'v7-dice-line', '🎴 累計の減刑トップ!アウトを1つもらう(この先ずっと手札に入る。8枚を超える分は2アウトに)'));
     const dice = p.cuffed
       ? `🔒 OKの目 ${p.okFaces.join('・')}${row.roll !== null ? ` 🎲${row.roll} はずれ` : view.phase === 'dice' ? ' 🎲まだ振っていません' : view.phase === 'buy' && view.buyTurnId === p.playerId ? ' 🎴出目カードを選んでいます' : ''}`
       : row.unlocked
@@ -440,13 +429,10 @@ export function renderV7GameView(container: HTMLElement, view: V7View, ctx: V7Co
     el(
       'div',
       'multiplier-label',
-      `${view.playMode === 'turn' ? '囚人番号の順に1人1枚ずつ、手札のどこからでもめくる(やめるのも自分の手番で)。' : '手札のどこからでも1枚ずつめくる。'}そのラウンドにめくったのと同じ種類のアウトをめくったら、減刑は0。違う種類ならセーフ。看守の次の1枚は必ずめくり、減刑かペアでないアウトなら減刑+1年(ペアのアウトなら通常どおりアウト)。各ラウンドの終わりに累計の減刑トップはアウトを1枚もらい、以後ずっと配る枚数に足す。ラウンドの後、手錠が付いている人は手番順に出目カードを山札から引く(1枚1年、ゲーム終了時に払う)かパスしてから、12面ダイスを振る。`,
+      `${view.playMode === 'turn' ? '囚人番号の順に1人1枚ずつ、手札のどこからでもめくる(やめるのも自分の手番で)。' : '手札のどこからでも1枚ずつめくる。'}手札は減刑3枚・看守1枚・アウト3枚(+もらった分)。めくったアウトが合計3つになったら減刑は0(2アウトはめくると2つ分)。看守の次の1枚は必ずめくり、減刑なら+1年(アウトなら普通にアウト)。各ラウンドの終わりに累計の減刑トップはアウトを1つもらい、以後ずっと手札に足す(手札は最大8枚。超える分はアウトを2アウトに変える)。ラウンドの後、手錠が付いている人は手番順に出目カードを山札から引く(1枚1年、ゲーム終了時に払う)かパスしてから、12面ダイスを振る。`,
     ),
   );
   header.appendChild(el('div', '', `🎴 出目カードの山札 残り${view.faceDeckCount}枚(数字は引くまで分からない)`));
-  if (view.discardCount > 0) {
-    header.appendChild(el('div', '', `🗑 裏向きの捨て札 ${view.discardCount}枚(配り残りのアウト。種類は誰にも見えない)`));
-  }
   if (view.playMode === 'turn') {
     if (view.phase === 'round_active') {
       const current = view.players.find((p) => p.playerId === view.currentTurnId);

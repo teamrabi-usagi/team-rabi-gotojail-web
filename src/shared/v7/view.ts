@@ -1,6 +1,6 @@
 /**
  * ver7 の視点ごとのビュー(ソケットごとに個別送信する)。
- * 本人の未めくりの札だけ隠す(中身の内訳 composition は本人にも見える。並びとアウトの種類は分からない)。
+ * 本人の未めくりの札だけ隠す(中身の内訳 composition は本人にも見える。並びは分からない)。
  * 他の人の手札はすべて見える(ver6 の handsView と同じ考え方)。
  */
 
@@ -35,13 +35,14 @@ export interface V7PlayerView {
   readonly okFaces: readonly number[];
   readonly keysBought: number;
   readonly totalRelief: number;
-  /** ラウンドのトップ減刑でもらったアウトの枚数(手札に毎ラウンド入る)。 */
+  /** ラウンドのトップ減刑でもらったアウトの数(手札に毎ラウンド入る。8枚を超える分は2アウト)。 */
   readonly extraOuts: number;
   readonly reliefByRound: readonly number[];
   readonly composition: V7Composition;
   readonly cards: readonly V7CardView[];
   readonly flipOrder: readonly number[];
   readonly pending: number;
+  /** このラウンドにめくったアウトの合計(2アウトは2つ)。 */
   readonly outs: number;
   readonly forcedFlip: boolean;
   readonly status: V7Status;
@@ -62,8 +63,6 @@ export interface V7View {
   readonly playMode: V7PlayMode;
   /** 手番順のときの、いまめくる人。 */
   readonly currentTurnId: string | null;
-  /** このラウンドで配り残ったアウトの枚数(裏向き。種類は誰にも見せない)。 */
-  readonly discardCount: number;
   /** セーフ出目カードの山札の残り枚数(数字は誰にも見せない)。 */
   readonly faceDeckCount: number;
   /** buy フェーズで、いま引くかパスかを選ぶ人。 */
@@ -120,7 +119,6 @@ export function toV7View(state: GameStateV7, viewerPlayerId: string): V7View {
     dieFaces: V7_DIE_FACES,
     playMode: state.playMode,
     currentTurnId: state.currentTurnId,
-    discardCount: state.discardOuts.reduce((a, b) => a + b, 0),
     faceDeckCount: state.faceDeck.length,
     buyTurnId: state.buyTurnId,
     buyPassedIds: [...state.buyPassedIds],

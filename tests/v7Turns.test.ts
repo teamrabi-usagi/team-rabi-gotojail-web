@@ -1,19 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildOutDeck,
   createGameStateV7,
-  dealOuts,
   firstTurnPlayerId,
   flipCardV7,
   startRoundV7,
   stopV7,
-  V7_OUTS_PER_TYPE,
-  V7_OUT_TYPE_COUNT,
   type GameStateV7,
   type V7Card,
   type V7PlayerState,
 } from '../src/shared/v7/engine.js';
-import { pairChanceGivenOut } from '../src/shared/v7/cpu.js';
+import { shouldFlipByExpectation } from '../src/shared/v7/cpu.js';
 import { toV7View } from '../src/shared/v7/view.js';
 import { seededRng } from './rng.js';
 
@@ -30,60 +26,25 @@ function setHand(state: GameStateV7, id: string, hand: V7Card[]): void {
 }
 
 const R = (years: number): V7Card => ({ kind: 'relief', years });
-const out = (art: number): V7Card => ({ kind: 'out', art });
+const out = (art: number, value = 1): V7Card => ({ kind: 'out', value, art });
+/** 2アウト。 */
+const D = out(1, 2);
 const G: V7Card = { kind: 'guard' };
 
-function outTypeCounts(state: GameStateV7): number[] {
-  const counts = [...state.discardOuts];
-  for (const id of state.playerOrder) {
-    for (const c of player(state, id).hand) if (c.kind === 'out') counts[c.art] = (counts[c.art] ?? 0) + 1;
-  }
-  return counts;
-}
-
-describe('ver7 shared out deck', () => {
-  it('has 5 types x 6 cards', () => {
-    const deck = buildOutDeck();
-    expect(deck).toHaveLength(30);
-    for (let t = 0; t < V7_OUT_TYPE_COUNT; t++) expect(deck.filter((x) => x === t)).toHaveLength(V7_OUTS_PER_TYPE);
-  });
-
-  it('deals 4 + extra outs to each player and leaves the rest as the face-down discard', () => {
-    const { hands, discard } = dealOuts([4, 5, 6], buildOutDeck());
-    expect(hands.map((h) => h.length)).toEqual([4, 5, 6]);
-    expect(discard.reduce((a, b) => a + b, 0)).toBe(15);
-    const all = [...hands.flat()];
-    discard.forEach((n, t) => {
-      for (let k = 0; k < n; k++) all.push(t);
-    });
-    expect(all.sort()).toEqual(buildOutDeck().sort());
-  });
-
-  it('deals as many as it can when the deck runs short (base 4 first, then extras one by one)', () => {
-    const { hands, discard } = dealOuts([10, 10, 10, 10, 4, 4], buildOutDeck());
-    expect(hands.map((h) => h.length)).toEqual([6, 6, 5, 5, 4, 4]);
-    expect(discard).toEqual([0, 0, 0, 0, 0]);
-  });
-
-  it('every round, the hands and the discard together hold exactly the 30-card deck', () => {
-    const s = createGameStateV7(ids, seededRng(3), 0);
-    expect(outTypeCounts(s)).toEqual([6, 6, 6, 6, 6]);
-    expect(s.discardOuts.reduce((a, b) => a + b, 0)).toBe(18);
-    expect(toV7View(s, 'a').discardCount).toBe(18);
-    expect(toV7View(s, 'a')).not.toHaveProperty('discardOuts');
-    player(s, 'b').extraOuts = 2;
-    s.phase = 'round_end';
-    startRoundV7(s, seededRng(4), 0);
-    expect(player(s, 'b').composition.outs).toBe(6);
-    expect(outTypeCounts(s)).toEqual([6, 6, 6, 6, 6]);
-  });
-
-  it('shows the viewer only the count of their own outs, not the types', () => {
+describe('ver7 hands without out kinds', () => {
+  it('gives everyone 3 relief + 1 guard + 3 outs + what they received, and shows the viewer only the counts', () => {
     const s = createGameStateV7(ids, seededRng(5), 0);
     const own = toV7View(s, 'a').players.find((p) => p.playerId === 'a')!;
-    expect(own.composition.outs).toBe(4);
+    expect(own.composition).toEqual({ reliefYears: [1, 2, 3], outs: 3, doubleOuts: 0, guards: 1 });
     expect(own.cards.every((c) => c.hidden)).toBe(true);
-    expect(JSON.stringify(own.composition)).not.toContain('art');
+    expect(toV7View(s, 'a')).not.toHaveProperty('discardCount');
+    expect(s).not.toHaveProperty('discardOuts');
+    player(s, 'b').extraOuts = 3;
+    s.phase = 'round_end';
+    startRoundV7(s, seededRng(4), 0);
+    expect(player(s, 'b').composition).toMatchObject({ outs: 4, doubleOuts: 2 });
+    expect(player(s, 'b').hand).toHaveLength(8);
+    expect(player(s, 'a').hand).toHaveLength(7);
   });
 });
 
@@ -118,7 +79,7 @@ describe('ver7 turn order', () => {
     const s = createGameStateV7(ids, seededRng(1), 0);
     setHand(s, 'a', [R(1), G, R(2), out(0), R(3), out(1)]);
     setHand(s, 'b', [R(1), out(2), R(2), R(3), G]);
-    setHand(s, 'c', [out(0), out(0), R(1), R(2), R(3), G]);
+    setHand(s, 'c', [D, out(0), R(1), R(2), R(3), G]);
 
     expect(flipCardV7(s, 'b', 0, 1)).toMatchObject({ ok: false, code: 'NOT_YOUR_TURN' });
     expect(stopV7(s, 'c', 1)).toMatchObject({ ok: false, code: 'NOT_YOUR_TURN' });
@@ -138,7 +99,7 @@ describe('ver7 turn order', () => {
     expect(player(s, 'a').pending).toBe(4);
     expect(s.currentTurnId).toBe('c');
 
-    // c は同じ種類の2枚目でアウト → 以後は飛ばす。
+    // c は 2アウトの後のアウトで合計3つ → アウト。以後は飛ばす。
     flipCardV7(s, 'c', 1, 1);
     expect(player(s, 'c').status).toBe('out');
     expect(s.currentTurnId).toBe('a');
@@ -151,9 +112,9 @@ describe('ver7 turn order', () => {
     expect(s.lastRoundSummary!.players.map((p) => p.relief)).toEqual([4, 0, 0]);
   });
 
-  it('a forced flip after the guard that pairs a type ends the turn as an out', () => {
+  it('a forced flip after the guard that reaches 3 outs ends the turn as an out', () => {
     const s = createGameStateV7(ids, seededRng(1), 0);
-    setHand(s, 'a', [out(3), G, out(3), R(1), R(2), R(3)]);
+    setHand(s, 'a', [D, G, out(3), R(1), R(2), R(3)]);
     flipCardV7(s, 'a', 0, 1);
     stopV7(s, 'b', 1);
     stopV7(s, 'c', 1);
@@ -174,20 +135,32 @@ describe('ver7 turn order', () => {
   });
 });
 
-describe('ver7 CPU pair estimate', () => {
-  it('uses only visible cards: zero before any out is flipped, and counts the remaining copies of flipped types', () => {
+describe('ver7 CPU bust estimate', () => {
+  const me = (s: GameStateV7): ReturnType<typeof toV7View>['players'][number] => toV7View(s, 'a').players.find((p) => p.playerId === 'a')!;
+
+  it('keeps flipping while no single card can bust, and counts a double out as two', () => {
     const s = createGameStateV7(ids, seededRng(1), 0, 'simultaneous');
-    s.discardOuts = [0, 0, 0, 0, 0];
-    setHand(s, 'a', [out(0), out(1), out(2), out(3), R(1), R(2), R(3), G]);
-    setHand(s, 'b', [out(0), out(0), out(0), R(1)]);
-    setHand(s, 'c', [out(4), R(1)]);
-    const me = (): ReturnType<typeof toV7View>['players'][number] => toV7View(s, 'a').players.find((p) => p.playerId === 'a')!;
-    expect(pairChanceGivenOut(toV7View(s, 'a'), me())).toBe(0);
+    setHand(s, 'a', [R(3), out(0), out(1), out(2), R(1), R(2), G]);
+    player(s, 'a').composition = { reliefYears: [1, 2, 3], outs: 3, doubleOuts: 0, guards: 1 };
     flipCardV7(s, 'a', 0, 1);
-    // 見えている: 種類0 = 自分1+b3 → 残り2。種類4 = c1 → 残り5。他は6ずつ → 見えない山 2+6+6+6+5=25。
-    expect(pairChanceGivenOut(toV7View(s, 'a'), me())).toBeCloseTo(2 / 25);
-    // 捨て札は裏向きなので、中身が何でも見込みは変わらない。
-    s.discardOuts = [6, 0, 0, 0, 0];
-    expect(pairChanceGivenOut(toV7View(s, 'a'), me())).toBeCloseTo(2 / 25);
+    flipCardV7(s, 'a', 1, 1);
+    // アウト1つ: 次の1枚でアウトにはならない → めくる。
+    expect(shouldFlipByExpectation(me(s), false)).toBe(true);
+    flipCardV7(s, 'a', 2, 1);
+    player(s, 'a').pending = 5;
+    // アウト2つ・仮の減刑5年: 残り4枚のうち1枚がアウト → 損(1/4×5) > 得(2/4×1.5) → やめる。
+    expect(shouldFlipByExpectation(me(s), false)).toBe(false);
+
+    const t = createGameStateV7(ids, seededRng(1), 0, 'simultaneous');
+    setHand(t, 'a', [R(3), D, out(0), out(1), R(1), R(2), G, out(2)]);
+    player(t, 'a').composition = { reliefYears: [1, 2, 3], outs: 4, doubleOuts: 1, guards: 1 };
+    flipCardV7(t, 'a', 0, 1);
+    flipCardV7(t, 'a', 2, 1);
+    player(t, 'a').pending = 4;
+    // アウト1つ・仮の減刑4年: 残り6枚のうち一気にアウトになるのは2アウトの1枚だけ → 損(1/6×4) > 得(2/6×1.5) → やめる。
+    expect(shouldFlipByExpectation(me(t), false)).toBe(false);
+    // 仮の減刑1年なら 損(1/6×1) < 得(2/6×1.5) → めくる。
+    player(t, 'a').pending = 1;
+    expect(shouldFlipByExpectation(me(t), false)).toBe(true);
   });
 });

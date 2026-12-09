@@ -8,6 +8,7 @@ import {
   finishRoundIfReadyV7,
   flipCardV7,
   markRoundResultReadV7,
+  outCardsFor,
   passBuyV7,
   rollDieV7,
   stopV7,
@@ -37,10 +38,12 @@ function setHand(state: GameStateV7, id: string, hand: V7Card[]): void {
 }
 
 const R = (years: number): V7Card => ({ kind: 'relief', years });
-const out = (art: number): V7Card => ({ kind: 'out', art });
+const out = (art: number, value = 1): V7Card => ({ kind: 'out', value, art });
 const O0 = out(0);
 const O1 = out(1);
 const O2 = out(2);
+/** 2アウト。 */
+const D = out(3, 2);
 const G: V7Card = { kind: 'guard' };
 
 /** 買うフェーズを全員パスで終わらせて dice へ。 */
@@ -66,15 +69,37 @@ describe('ver7 setup and hands', () => {
     }
   });
 
-  it('deals 3 relief cards (round r: r, r+1, r+2), 4 outs and 1 guard, shuffled', () => {
+  it('deals 3 relief cards (round r: r, r+1, r+2), 3 outs and 1 guard, shuffled', () => {
     const s = newGame();
     const p = player(s, 'a');
-    expect(p.hand).toHaveLength(8);
+    expect(p.hand).toHaveLength(7);
     expect(p.hand.filter((c) => c.kind === 'relief').map((c) => (c.kind === 'relief' ? c.years : 0)).sort()).toEqual([1, 2, 3]);
-    expect(p.hand.filter((c) => c.kind === 'out')).toHaveLength(4);
+    expect(p.hand.filter((c) => c.kind === 'out')).toHaveLength(3);
+    expect(p.hand.every((c) => c.kind !== 'out' || c.value === 1)).toBe(true);
     expect(p.hand.filter((c) => c.kind === 'guard')).toHaveLength(1);
-    expect(compositionFor(4, 4).reliefYears).toEqual([4, 5, 6]);
-    expect(compositionFor(2, 5).outs).toBe(5);
+    expect(compositionFor(4, 0).reliefYears).toEqual([4, 5, 6]);
+  });
+
+  it('caps the hand at 8 cards: received outs past that turn out cards into double outs (received 1..5, then no more)', () => {
+    expect(outCardsFor(0)).toEqual({ outs: 3, doubleOuts: 0 });
+    expect(outCardsFor(1)).toEqual({ outs: 4, doubleOuts: 0 });
+    expect(outCardsFor(2)).toEqual({ outs: 4, doubleOuts: 1 });
+    expect(outCardsFor(3)).toEqual({ outs: 4, doubleOuts: 2 });
+    expect(outCardsFor(4)).toEqual({ outs: 4, doubleOuts: 3 });
+    expect(outCardsFor(5)).toEqual({ outs: 4, doubleOuts: 4 });
+    expect(outCardsFor(6)).toEqual({ outs: 4, doubleOuts: 4 });
+    for (let extra = 1; extra <= 5; extra++) {
+      const s = newGame(extra);
+      player(s, 'a').extraOuts = extra;
+      s.phase = 'round_end';
+      advanceFromRoundEndV7(s, seededRng(10 + extra), 0);
+      const hand = player(s, 'a').hand;
+      const outs = hand.filter((c) => c.kind === 'out');
+      expect(hand).toHaveLength(Math.min(8, 7 + extra));
+      expect(outs.reduce((a, c) => a + (c.kind === 'out' ? c.value : 0), 0)).toBe(3 + extra);
+      expect(outs.filter((c) => c.kind === 'out' && c.value === 2)).toHaveLength(Math.max(0, extra - 1));
+      expect(player(s, 'a').composition).toMatchObject({ outs: outs.length, doubleOuts: Math.max(0, extra - 1) });
+    }
   });
 
   it('gives one out to every player tied for the top total relief at the end of each round, carried into every later round', () => {
@@ -93,9 +118,9 @@ describe('ver7 setup and hands', () => {
     for (const id of ids) markRoundResultReadV7(s, id);
     advanceFromRoundEndV7(s, seededRng(2), 2);
     expect(s.roundNo).toBe(2);
-    expect(player(s, 'a').hand.filter((c) => c.kind === 'out')).toHaveLength(5);
-    expect(player(s, 'b').composition.outs).toBe(5);
-    expect(player(s, 'c').hand.filter((c) => c.kind === 'out')).toHaveLength(4);
+    expect(player(s, 'a').hand.filter((c) => c.kind === 'out')).toHaveLength(4);
+    expect(player(s, 'b').composition.outs).toBe(4);
+    expect(player(s, 'c').hand.filter((c) => c.kind === 'out')).toHaveLength(3);
     expect(player(s, 'a').hand.filter((c) => c.kind === 'relief').map((c) => (c.kind === 'relief' ? c.years : 0)).sort()).toEqual([2, 3, 4]);
     expect(player(s, 'a').hand.filter((c) => c.kind === 'guard')).toHaveLength(1);
 
@@ -108,7 +133,7 @@ describe('ver7 setup and hands', () => {
     for (const id of ids) rollDieV7(s, id, fixedRng(11.5 / 12));
     for (const id of ids) markRoundResultReadV7(s, id);
     advanceFromRoundEndV7(s, seededRng(3), 4);
-    expect(ids.map((id) => player(s, id).composition.outs)).toEqual([5, 5, 5]);
+    expect(ids.map((id) => player(s, id).composition.outs)).toEqual([4, 4, 4]);
 
     // 3R: 誰も減刑しなくても、累計トップの c がまた1枚もらう。4Rの手札に持ち越す。
     for (const id of ids) stopV7(s, id, 5);
@@ -118,8 +143,10 @@ describe('ver7 setup and hands', () => {
     for (const id of ids) markRoundResultReadV7(s, id);
     advanceFromRoundEndV7(s, seededRng(4), 6);
     expect(s.roundNo).toBe(4);
-    expect(ids.map((id) => player(s, id).composition.outs)).toEqual([5, 5, 6]);
-    expect(player(s, 'c').hand.filter((c) => c.kind === 'out')).toHaveLength(6);
+    // c はもらった2つ → 8枚を超える分の1つは2アウト(アウト4枚、うち2アウト1枚)。
+    expect(ids.map((id) => player(s, id).composition.outs)).toEqual([4, 4, 4]);
+    expect(ids.map((id) => player(s, id).composition.doubleOuts)).toEqual([0, 0, 1]);
+    expect(player(s, 'c').hand).toHaveLength(8);
     expect(toV7View(s, 'b').players.map((p) => p.extraOuts)).toEqual([1, 1, 2]);
   });
 
@@ -142,7 +169,7 @@ describe('ver7 setup and hands', () => {
     const view = toV7View(s, 'a');
     const own = view.players.find((p) => p.playerId === 'a')!;
     expect(own.cards.every((c) => c.hidden)).toBe(true);
-    expect(own.composition).toEqual({ reliefYears: [1, 2, 3], outs: 4, guards: 1 });
+    expect(own.composition).toEqual({ reliefYears: [1, 2, 3], outs: 3, doubleOuts: 0, guards: 1 });
     expect(view.players.find((p) => p.playerId === 'b')!.cards.every((c) => !c.hidden)).toBe(true);
     flipCardV7(s, 'a', 0, 1);
     const after = toV7View(s, 'a').players.find((p) => p.playerId === 'a')!;
@@ -162,18 +189,43 @@ describe('ver7 flipping', () => {
     expect(flipCardV7(s, 'a', 1, 3).ok).toBe(false);
   });
 
-  it('a second out of an already-flipped type zeroes the round and ends it for that player; a different type is safe', () => {
+  it('the third out zeroes the round and ends it for that player (the art does not matter)', () => {
     const s = newGame();
     setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
     flipCardV7(s, 'a', 1, 1);
     flipCardV7(s, 'a', 0, 1);
     flipCardV7(s, 'a', 2, 1);
     expect(player(s, 'a').pending).toBe(1);
+    expect(player(s, 'a').outs).toBe(2);
     expect(player(s, 'a').status).toBe('playing');
     flipCardV7(s, 'a', 5, 1);
+    expect(player(s, 'a').outs).toBe(3);
     expect(player(s, 'a').status).toBe('out');
     expect(player(s, 'a').pending).toBe(0);
     expect(stopV7(s, 'a', 2).ok).toBe(false);
+  });
+
+  it('a double out counts as two: after one out it busts at once; first it leaves the player at 2/3', () => {
+    const s = newGame();
+    setHand(s, 'a', [O0, R(1), D, R(3), G, O1, R(2)]);
+    flipCardV7(s, 'a', 1, 1);
+    flipCardV7(s, 'a', 0, 1);
+    expect(player(s, 'a').status).toBe('playing');
+    flipCardV7(s, 'a', 2, 1);
+    expect(player(s, 'a').outs).toBe(3);
+    expect(player(s, 'a').status).toBe('out');
+    expect(player(s, 'a').pending).toBe(0);
+
+    const t = newGame();
+    setHand(t, 'a', [O0, R(1), D, R(3), G, O1, R(2)]);
+    flipCardV7(t, 'a', 2, 1);
+    expect(player(t, 'a').outs).toBe(2);
+    expect(player(t, 'a').status).toBe('playing');
+    flipCardV7(t, 'a', 3, 1);
+    expect(player(t, 'a').pending).toBe(3);
+    flipCardV7(t, 'a', 5, 1);
+    expect(player(t, 'a').status).toBe('out');
+    expect(toV7View(t, 'b').players.find((p) => p.playerId === 'a')!.outs).toBe(3);
   });
 
   it('the guard forces one more flip (no stopping) and adds +1 year to a relief card', () => {
@@ -188,36 +240,37 @@ describe('ver7 flipping', () => {
     expect(stopV7(s, 'a', 1).ok).toBe(true);
   });
 
-  it('an out right after the guard that does not pair adds +1 year to the pending relief', () => {
+  it('an out right after the guard just counts as an out (no bonus)', () => {
     const s = newGame();
     setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
     flipCardV7(s, 'a', 4, 1);
     flipCardV7(s, 'a', 0, 1);
     expect(player(s, 'a').outs).toBe(1);
-    expect(player(s, 'a').pending).toBe(1);
+    expect(player(s, 'a').pending).toBe(0);
     expect(player(s, 'a').status).toBe('playing');
     expect(player(s, 'a').forcedFlip).toBe(false);
   });
 
-  it('the +1 year from a guard and a non-pair out is lost if the player busts later', () => {
+  it('the +1 year from the guard is lost if the player busts later', () => {
     const s = newGame();
     setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
-    flipCardV7(s, 'a', 1, 1);
     flipCardV7(s, 'a', 4, 1);
-    flipCardV7(s, 'a', 2, 1);
+    flipCardV7(s, 'a', 1, 1);
     expect(player(s, 'a').pending).toBe(2);
     flipCardV7(s, 'a', 0, 1);
+    flipCardV7(s, 'a', 2, 1);
     expect(player(s, 'a').pending).toBe(2);
     flipCardV7(s, 'a', 5, 1);
     expect(player(s, 'a').status).toBe('out');
     expect(player(s, 'a').pending).toBe(0);
   });
 
-  it('a forced flip after the guard that pairs an already-flipped out type is an out', () => {
+  it('a forced flip after the guard that is the third out is an out', () => {
     const s = newGame();
     setHand(s, 'a', [O0, R(1), O1, R(3), G, O0, R(2)]);
     flipCardV7(s, 'a', 1, 1);
     flipCardV7(s, 'a', 0, 1);
+    flipCardV7(s, 'a', 2, 1);
     flipCardV7(s, 'a', 4, 1);
     expect(stopV7(s, 'a', 1).ok).toBe(false);
     flipCardV7(s, 'a', 5, 1);

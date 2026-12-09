@@ -91,12 +91,15 @@ export class GameManager {
       p.unpaid ??= 0;
       p.paidAtEnd ??= 0;
       p.extraOuts ??= 0;
+      // 2アウトの導入前(アウトの種類があった頃)のスナップショット: アウトはどれも1つ分、2アウトは0枚として続ける。
+      (p.composition as { doubleOuts?: number }).doubleOuts ??= 0;
+      p.hand = p.hand.map((c) => (c.kind === 'out' && typeof c.value !== 'number' ? { ...c, value: 1 } : c));
     }
-    // 進め方・捨て札の導入前のスナップショット: 同時モードで続ける。
+    // 進め方の導入前のスナップショット: 同時モードで続ける。捨て札(アウトの種類があった頃)は捨てる。
     const legacy = state as { playMode?: GameStateV7['playMode']; currentTurnId?: string | null; discardOuts?: number[] };
     legacy.playMode ??= 'simultaneous';
     legacy.currentTurnId ??= null;
-    legacy.discardOuts ??= [0, 0, 0, 0, 0];
+    delete legacy.discardOuts;
     // 出目カードの山札の導入前のスナップショット: 持っているOKの目を抜いた山札を作り直す(買うフェーズは無かったので null)。
     const legacyBuy = state as { faceDeck?: number[]; buyTurnId?: string | null; buyPassedIds?: string[]; lastFaceDraw?: GameStateV7['lastFaceDraw'] };
     if (legacyBuy.faceDeck === undefined) {

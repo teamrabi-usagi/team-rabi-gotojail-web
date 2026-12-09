@@ -2,27 +2,20 @@
  * ver7 の画面に出す文言のうち、ビューから作れる純粋な部分(テストしやすいようにDOMから分けておく)。
  */
 
-import { V7_BASE_OUTS, V7_OUT_TYPE_NAMES, type V7Card } from './engine.js';
+import { V7_OUTS_TO_BUST, type V7Composition } from './engine.js';
 
-export function outTypeName(art: number): string {
-  return V7_OUT_TYPE_NAMES[art] ?? '?';
+/** 「アウト 1/3」(めくったアウトの合計。2アウトは2つ)。 */
+export function outsProgressText(outs: number): string {
+  return `アウト ${outs}/${V7_OUTS_TO_BUST}`;
 }
 
-/** めくったアウトの種類(めくった順)。まだ裏の札(null)は数えない。 */
-export function flippedOutNames(cards: readonly (V7Card | null)[], flipOrder: readonly number[]): string[] {
-  return flipOrder.flatMap((i) => {
-    const c = cards[i];
-    return c !== undefined && c !== null && c.kind === 'out' ? [outTypeName(c.art)] : [];
-  });
+/** 手札のアウトの内訳。「アウト4枚」「アウト4枚(うち2アウト1枚)」。 */
+export function outsBreakdownText(composition: Pick<V7Composition, 'outs' | 'doubleOuts'>): string {
+  const { outs, doubleOuts } = composition;
+  return doubleOuts > 0 ? `アウト${outs}枚(うち2アウト${doubleOuts}枚)` : `アウト${outs}枚`;
 }
 
-/** 「めくったアウト：番犬・警報」。1枚もなければ「なし」。 */
-export function flippedOutsText(cards: readonly (V7Card | null)[], flipOrder: readonly number[]): string {
-  return `めくったアウト：${flippedOutNames(cards, flipOrder).join('・') || 'なし'}`;
-}
-
-/** 手札のアウト枚数を、基本の4枚ともらった分に分けて書く(山が足りず配りきれなかったときは基本から減る)。 */
-export function outsBreakdownText(outs: number): string {
-  const base = Math.min(outs, V7_BASE_OUTS);
-  return `アウト${outs}枚(基本${base}＋もらった${outs - base})`;
+/** 手札の内訳。「減刑1・2・3年 / 看守1枚 / アウト4枚(うち2アウト1枚)」。 */
+export function compositionText(composition: V7Composition): string {
+  return `減刑${composition.reliefYears.join('・')}年 / 看守${composition.guards}枚 / ${outsBreakdownText(composition)}`;
 }
