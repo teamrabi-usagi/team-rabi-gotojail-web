@@ -82,13 +82,18 @@ export function renderReconnecting(container: HTMLElement): void {
   container.appendChild(panel);
 }
 
+const V9_NOTE =
+  '3〜6人。毎手番、全員が手札2枚から1枚を「表」か「罠(裏)」で同時に出す。まだ出ていない数字を表で出せば★年の減刑、出ていた数字や同じ手番のかぶりは0年。他人の罠と同じ数字を表で出すと、罠の持ち主が★×2年(罠は1回戦に2枚まで、6人は1枚)。3回戦の合計減刑が一番多い人の勝ち。';
+
 const RULES_LABELS: Readonly<Record<RulesVersion, string>> = {
   6: 'ver6(ボムとチャンス)',
   7: 'ver7(インカの黄金風)',
+  9: 'ver9(数字かぶりと罠)',
 };
 
 const RULES_NOTES: Readonly<Record<RulesVersion, string>> = {
   6: '刑期トークンを受け取らないように、ボムを避けてセーフをめくる。4ラウンドで刑期が一番少ない人の勝ち。',
+  9: V9_NOTE,
   7: '刑期40年から。手札のどこからでもめくって減刑を積み、アウトを合計3つめくったら0(2アウトは1枚で2つ)。看守をめくると看守イベント(見回り・差し入れ・抜き打ち検査・居眠り・厳戒態勢・恩赦のうわさ)が起きる。ラウンドの後は出目カード(OKの目)を手番順に山札から引いて(1枚刑期1年、ゲーム終了時に払う)、12面ダイスで手錠外し。手錠を外して刑期が一番少ない人の勝ち。',
 };
 
@@ -175,7 +180,9 @@ export function renderWaitingRoom(
     const note = document.createElement('div');
     note.className = 'lobby-note';
     note.textContent =
-      room.rulesVersion === 7
+      room.rulesVersion === 9
+        ? `ver9は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人で遊びます。CPUを足すか、他の人を待ってください。`
+        : room.rulesVersion === 7
         ? `正式な人数は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人です。2人でも遊べます(おまけ)。`
         : `正式な人数は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人です。2人で始めると「おまけルール」(看守イベントなし)になります。`;
     panel.appendChild(note);
@@ -193,7 +200,7 @@ export function renderWaitingRoom(
   if (self?.isHost === true) {
     const row = document.createElement('div');
     row.className = 'chat-count-row';
-    for (const version of [7, 6] as const) {
+    for (const version of [9, 7, 6] as const) {
       const btn = document.createElement('button');
       btn.className = `chat-chip${room.rulesVersion === version ? ' chat-chip--active' : ''}`;
       btn.textContent = RULES_LABELS[version];
@@ -243,7 +250,7 @@ export function renderWaitingRoom(
 
     const startButton = document.createElement('button');
     startButton.textContent = 'ゲームを開始する';
-    startButton.disabled = room.players.length < room.minPlayers;
+    startButton.disabled = room.players.length < (room.rulesVersion === 9 ? OFFICIAL_MIN_PLAYERS : room.minPlayers);
     startButton.addEventListener('click', () => {
       callbacks.onStart();
     });

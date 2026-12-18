@@ -15,6 +15,7 @@ import { toPublicGameState } from '../../shared/game/publicState.js';
 import { toHandsView } from '../../shared/game/handsView.js';
 import { finishRoundIfReadyV7 } from '../../shared/v7/engine.js';
 import { toV7View } from '../../shared/v7/view.js';
+import { toV9View } from '../../shared/v9/view.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
 
@@ -31,6 +32,21 @@ export function startRoundTimerWatcher(
   const interval = setInterval(() => {
     for (const code of gameManager.activeGameCodes()) {
       const room = store.getRoom(code);
+      const v9 = gameManager.getV9Game(code);
+      if (room !== undefined && v9 !== undefined) {
+        // ver9: 60秒で選ばなかった人は、手札の★が高い方を表で出す。
+        if (gameManager.autoPlayV9IfTimedOut(code, Date.now())) {
+          repository.save(room.code, buildRoomSnapshot(room, null, Date.now(), null, v9)).catch((err: unknown) => {
+            console.error(`[persistence] failed to save room ${room.code}:`, err);
+          });
+          for (const player of room.players) {
+            if (player.socketId !== null) {
+              io.to(player.socketId).emit('v9:view', toV9View(v9, player.id));
+            }
+          }
+        }
+        continue;
+      }
       const v7 = gameManager.getV7Game(code);
       if (room !== undefined && v7 !== undefined) {
         // ver7: 時間切れの人は、その時点の仮の減刑で確定する。

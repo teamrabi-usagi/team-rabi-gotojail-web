@@ -60,6 +60,8 @@ describe('lobby: the host adds and removes CPUs', () => {
     const again = store.createRoom('Solo');
     if (!again.ok) throw new Error('create failed');
     store.addCpu(again.value.room, again.value.player.id, 'easy');
+    // 既定の ver9 は3人から。2人で始められるのは ver6・ver7。
+    again.value.room.rulesVersion = 7;
     const gm = new GameManager(seededRng(1));
     expect(gm.startGame(again.value.room, again.value.player.id).ok).toBe(true);
   });

@@ -29,6 +29,8 @@ import { toPublicGameState } from '../../shared/game/publicState.js';
 import { toHandsView } from '../../shared/game/handsView.js';
 import { toV7View } from '../../shared/v7/view.js';
 import { isV7PlayMode } from '../../shared/v7/engine.js';
+import { toV9View } from '../../shared/v9/view.js';
+import { isV9PlayMode } from '../../shared/v9/engine.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -79,6 +81,10 @@ export function registerSocketHandlers(
     if (v7Game !== null && !gameManager.hydrateV7Game(code, v7Game)) {
       room.status = 'lobby';
     }
+    const v9Game = snapshot.v9Game ?? null;
+    if (v9Game !== null && !gameManager.hydrateV9Game(code, v9Game)) {
+      room.status = 'lobby';
+    }
     store.hydrateRoom(room);
   }
 
@@ -86,7 +92,10 @@ export function registerSocketHandlers(
   async function persist(room: Room): Promise<boolean> {
     try {
       const game = gameManager.getGame(room.code) ?? null;
-      await repository.save(room.code, buildRoomSnapshot(room, game, Date.now(), gameManager.getV7Game(room.code) ?? null));
+      await repository.save(
+        room.code,
+        buildRoomSnapshot(room, game, Date.now(), gameManager.getV7Game(room.code) ?? null, gameManager.getV9Game(room.code) ?? null),
+      );
       return true;
     } catch (err) {
       console.error(`[persistence] failed to save room ${room.code}:`, err);
@@ -204,6 +213,14 @@ export function registerSocketHandlers(
     socket.on('v7:buyKey', () => void onV7((room, id) => gameManager.drawKeyV7(room, id))());
     socket.on('v7:passBuy', () => void onV7((room, id) => gameManager.passBuyV7(room, id))());
     socket.on('v7:roll', () => void onV7((room, id) => gameManager.rollDieV7(room, id))());
+    // ver9: 同じ作法(状態を変える → 保存 → 各自のビューを配り直す)。
+    socket.on('v9:play', (payload) =>
+      void onV7((room, id) =>
+        isV9PlayMode(payload?.mode)
+          ? gameManager.playV9(room, id, Number(payload?.index), payload.mode)
+          : { ok: false, code: 'INVALID_MODE', message: '表か罠を選んでください' },
+      )(),
+    );
 
     socket.on('room:removeCpu', async (payload) => {
       const binding = store.getBySocket(socket.id);
@@ -568,6 +585,16 @@ export function broadcastGameStateRaw(io: AppServer, store: RoomStore, gameManag
  */
 export function broadcastHandsView(io: AppServer, store: RoomStore, gameManager: GameManager, room: Room): void {
   if (store.getRoom(room.code) === undefined) {
+    return;
+  }
+
+  const v9 = gameManager.getV9Game(room.code);
+  if (v9 !== undefined) {
+    for (const player of room.players) {
+      if (player.socketId !== null) {
+        io.to(player.socketId).emit('v9:view', toV9View(v9, player.id));
+      }
+    }
     return;
   }
 

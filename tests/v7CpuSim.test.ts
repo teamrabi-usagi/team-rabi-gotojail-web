@@ -117,7 +117,8 @@ describe('ver7 through the GameManager', () => {
     const { room, player: host } = created.value;
     store.addCpu(room, host.id, 'normal');
     store.addCpu(room, host.id, 'hard');
-    expect(store.toPublicRoomState(room).rulesVersion).toBe(7);
+    // 新しい部屋の既定は ver9。
+    expect(store.toPublicRoomState(room).rulesVersion).toBe(9);
     expect(store.toPublicRoomState(room).v7Mode).toBe('turn');
     expect(store.setRulesVersion(room, host.id, 6).ok).toBe(true);
     expect(store.setRulesVersion(room, host.id, 7).ok).toBe(true);

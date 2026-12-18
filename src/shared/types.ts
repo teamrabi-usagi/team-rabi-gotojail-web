@@ -50,10 +50,10 @@ export type NeighborDirection = 'left' | 'right';
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
 
 /** 遊ぶルールの版。ロビーでホストが選ぶ。 */
-export type RulesVersion = 6 | 7;
+export type RulesVersion = 6 | 7 | 9;
 
 export function isRulesVersion(value: unknown): value is RulesVersion {
-  return value === 6 || value === 7;
+  return value === 6 || value === 7 || value === 9;
 }
 
 /** 全員へ配ってよいプレイヤー情報。reconnectToken は絶対に含めない。 */
@@ -93,6 +93,8 @@ import type { RoundResolvedSummary } from './game/state.js';
 import type { CpuLevel } from './cpu/cpuPlayer.js';
 import type { V7View } from './v7/view.js';
 import type { V7PlayMode } from './v7/engine.js';
+import type { V9View } from './v9/view.js';
+import type { V9PlayMode } from './v9/engine.js';
 
 export interface ChatMessage {
   readonly id: string;
@@ -129,7 +131,7 @@ export interface ClientToServerEvents {
   'game:roundResult:read': () => void;
   /** 結果発表中のみ。接続中の全員が押すと、同じメンバーで次のゲームが始まる。 */
   'game:nextGame:ready': () => void;
-  /** hostのみ・lobby中のみ。遊ぶルールの版(ver6 / ver7)を選ぶ。 */
+  /** hostのみ・lobby中のみ。遊ぶルールの版(ver6 / ver7 / ver9)を選ぶ。 */
   'room:setRules': (payload: { version: RulesVersion }) => void;
   /** hostのみ・lobby中のみ。ver7の進め方(手番順 / 同時)を選ぶ。 */
   'room:setV7Mode': (payload: { mode: V7PlayMode }) => void;
@@ -143,6 +145,8 @@ export interface ClientToServerEvents {
   'v7:passBuy': () => void;
   /** ver7: 12面ダイスを振る。 */
   'v7:roll': () => void;
+  /** ver9: 手札のindex番目を表か罠で出す(全員そろうまで選び直せる)。 */
+  'v9:play': (payload: { index: number; mode: V9PlayMode }) => void;
 }
 
 export interface GuardEventTriggeredPayload {
@@ -185,4 +189,6 @@ export interface ServerToClientEvents {
   'chat:message': (payload: ChatMessage) => void;
   /** ver7: 本人のsocketへの個別emit限定(本人の未めくり札だけ隠したビュー)。 */
   'v7:view': (payload: V7View) => void;
+  /** ver9: 本人のsocketへの個別emit限定(本人の手札と本人の罠の中身を含む)。 */
+  'v9:view': (payload: V9View) => void;
 }

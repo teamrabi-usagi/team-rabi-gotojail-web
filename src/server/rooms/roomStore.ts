@@ -112,7 +112,7 @@ export class RoomStore {
     }
 
     const { player, rawToken } = this.createPlayer(name.value, true);
-    const room: Room = { code, status: 'lobby', players: [player], emptySince: null, rulesVersion: 7, v7Mode: V7_DEFAULT_PLAY_MODE };
+    const room: Room = { code, status: 'lobby', players: [player], emptySince: null, rulesVersion: 9, v7Mode: V7_DEFAULT_PLAY_MODE };
     this.rooms.set(code, room);
 
     return { ok: true, value: { room, player, rawReconnectToken: rawToken } };

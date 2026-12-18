@@ -13,6 +13,8 @@ import { showBluffToast } from './ui/bluffToast.js';
 import { syncRoundJudge } from './ui/roundJudge.js';
 import { clearV7Overlay, renderV7GameView } from './ui/v7GameView.js';
 import type { V7View } from '../shared/v7/view.js';
+import { clearV9Overlay, renderV9GameView } from './ui/v9GameView.js';
+import type { V9View } from '../shared/v9/view.js';
 
 const appRoot = document.getElementById('app');
 if (appRoot === null) {
@@ -27,6 +29,8 @@ let currentHandsView: HandsView | null = null;
 let winnerIds: readonly string[] | null = null;
 /** ver7のゲーム中だけnullでない(本人視点のビュー)。 */
 let currentV7View: V7View | null = null;
+/** ver9のゲーム中だけnullでない(本人視点のビュー)。 */
+let currentV9View: V9View | null = null;
 
 const roundSummaries: RoundResolvedSummary[] = [];
 
@@ -129,6 +133,21 @@ function render(): void {
   if (self === null) {
     return;
   }
+  if (currentV9View !== null) {
+    clearV7Overlay();
+    renderV9GameView(
+      app,
+      currentV9View,
+      { names: namesMap(), disconnectedIds: disconnectedIds() },
+      {
+        onPlay: (index, mode) => socket.emit('v9:play', { index, mode }),
+        onRead: () => socket.emit('game:roundResult:read'),
+        onNextGameReady: () => socket.emit('game:nextGame:ready'),
+      },
+    );
+    return;
+  }
+  clearV9Overlay();
   if (currentV7View !== null) {
     showV7View(currentV7View);
     return;
@@ -176,6 +195,17 @@ socket.on('game:state', (gameState) => {
   }
   currentGameState = gameState;
   currentV7View = null;
+  currentV9View = null;
+  if (self !== null) {
+    render();
+  }
+});
+
+socket.on('v9:view', (view) => {
+  currentV9View = view;
+  currentV7View = null;
+  currentGameState = null;
+  currentHandsView = null;
   if (self !== null) {
     render();
   }
@@ -183,6 +213,7 @@ socket.on('game:state', (gameState) => {
 
 socket.on('v7:view', (view) => {
   currentV7View = view;
+  currentV9View = null;
   currentGameState = null;
   currentHandsView = null;
   if (self !== null) {
@@ -237,7 +268,7 @@ socket.on('session:replaced', (payload) => {
 
 // round_active中、残り時間の表示を1秒ごとに更新するためだけの再描画(通信は発生しない)。
 setInterval(() => {
-  if (self !== null && (currentGameState?.phase === 'round_active' || currentV7View?.phase === 'round_active')) {
+  if (self !== null && (currentGameState?.phase === 'round_active' || currentV7View?.phase === 'round_active' || currentV9View?.phase === 'round_active')) {
     render();
   }
 }, 1000);
