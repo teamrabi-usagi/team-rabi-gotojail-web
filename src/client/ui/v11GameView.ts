@@ -8,8 +8,8 @@
  * - カード内訳(山分けの値つき)はいつも表示。ログ・話す(定型文)・★の表・回戦の結果/結果発表のオーバーレイ。
  */
 
-import { V10_GROUPS, V10_MAX_NUMBER, V10_MIN_NUMBER, V10_UNCUFFED_MULTIPLIER, v10CopiesOf, v10GroupOf } from '../../shared/v10/engine.js';
-import { V11_TOTAL_ROUNDS, v11KeptValue, v11ShareOf, type V11Card, type V11Event, type V11KeptCard } from '../../shared/v11/engine.js';
+import { V10_GROUPS, V10_MAX_NUMBER, V10_MIN_NUMBER, v10CopiesOf, v10GroupOf } from '../../shared/v10/engine.js';
+import { V11_TOTAL_ROUNDS, V11_UNCUFFED_BONUS, v11KeptValue, v11ShareOf, type V11Card, type V11Event, type V11KeptCard } from '../../shared/v11/engine.js';
 import type { V11PlayerView, V11View } from '../../shared/v11/view.js';
 import { buildReadyPanel } from './readyPanel.js';
 
@@ -144,7 +144,7 @@ function eventText(view: V11View, ctx: V11Context, e: V11Event): string {
       const open = `手札をオープン: ${e.hand.map((c) => c.number).join('・')}`;
       return e.guess === null
         ? `${who(view, ctx, e.playerId)}は言い当てをパスした → ${open}`
-        : `${who(view, ctx, e.playerId)}の言い当て「${e.guess.join('・')}」→ ${e.matches}つ当たり${e.success ? ' 🔓 手錠が外れた' : '(2つ以上で外れる)'} → ${open}`;
+        : `${who(view, ctx, e.playerId)}の言い当て「${e.guess.join('・')}」→ ${e.matches}つ当たり${e.success ? ` 🔓 手錠が外れた(ゲーム終了時に+★${V11_UNCUFFED_BONUS})` : '(2つ以上で外れる)'} → ${open}`;
     }
   }
 }
@@ -181,7 +181,7 @@ function scoreTable(view: V11View, ctx: V11Context): HTMLElement {
       row.appendChild(el('td', '', done !== undefined ? `★${done}` : live));
     }
     row.appendChild(el('td', '', `★${p.total}`));
-    row.appendChild(el('td', '', p.handcuffed ? '🔗' : `🔓×${V10_UNCUFFED_MULTIPLIER}`));
+    row.appendChild(el('td', '', p.handcuffed ? '🔗' : `🔓+★${V11_UNCUFFED_BONUS}`));
     row.appendChild(el('td', 'v9-total', String(p.finalScore)));
     table.appendChild(row);
   }
@@ -252,13 +252,13 @@ function syncOverlay(view: V11View, ctx: V11Context, callbacks: V11Callbacks): v
       }),
     );
   } else if (view.phase === 'game_end') {
-    modal.appendChild(el('h2', '', `🏁 結果発表(3回戦の★合計。手錠が外れた人は×${V10_UNCUFFED_MULTIPLIER})`));
+    modal.appendChild(el('h2', '', `🏁 結果発表(3回戦の★合計。手錠が外れた人は+★${V11_UNCUFFED_BONUS})`));
     const list = el('ol', 'v9-ranking');
     const sorted = [...view.players].sort((a, b) => b.finalScore - a.finalScore);
     for (const p of sorted) {
       const rank = 1 + sorted.filter((q) => q.finalScore > p.finalScore).length;
       const win = view.winnerIds?.includes(p.playerId) === true;
-      const calc = p.handcuffed ? `${p.finalScore}` : `${p.total}×${V10_UNCUFFED_MULTIPLIER}=${p.finalScore}`;
+      const calc = p.handcuffed ? `${p.finalScore}` : `${p.total}+${V11_UNCUFFED_BONUS}=${p.finalScore}`;
       list.appendChild(el('li', win ? 'v9-winner' : '', `${rank}位 ${who(view, ctx, p.playerId)} ${calc}${win ? ' 🏆' : ''}`));
     }
     modal.appendChild(list);
@@ -286,7 +286,7 @@ function challengePanel(view: V11View, callbacks: V11Callbacks): HTMLElement {
   }
   const panel = el('div', 'panel v10-challenge');
   panel.appendChild(el('div', 'v9-section-title', '🔗 アウトしたので、言い当てのチャンス(1回だけ・外れても罰なし。答えたら手札をオープン)'));
-  panel.appendChild(el('div', 'lobby-note', '自分の手札3枚の数字を選んでください(同じ数字を2回選んでもOK)。3つのうち2つ以上合えば手錠が外れ、ゲーム終了時に★合計が2倍。'));
+  panel.appendChild(el('div', 'lobby-note', '自分の手札3枚の数字を選んでください(同じ数字を2回選んでもOK)。3つのうち2つ以上合えば手錠が外れ、ゲーム終了時に★合計に+★5。'));
   const sorted = [...guess].sort((a, b) => a - b);
   const slots = el('div', 'v10-card-row');
   for (let i = 0; i < 3; i++) {
@@ -455,7 +455,7 @@ export function renderV11GameView(container: HTMLElement, view: V11View, ctx: V1
     const name = el('div', 'v9-seat-name', `${who(view, ctx, p.playerId)}${ctx.disconnectedIds.has(p.playerId) ? '(切断中)' : ''}`);
     name.dataset.meepleFor = p.playerId;
     seat.appendChild(name);
-    seat.appendChild(el('div', 'v9-seat-line', `${statusText(p)} ・ ${p.handcuffed ? '🔗手錠' : '🔓手錠なし'} ・ 合計 ★${p.total}`));
+    seat.appendChild(el('div', 'v9-seat-line', `${statusText(p)} ・ ${p.handcuffed ? '🔗手錠' : `🔓手錠が外れた(+★${V11_UNCUFFED_BONUS})`} ・ 合計 ★${p.total}`));
     seat.appendChild(
       el('div', 'v11-estimate', p.status === 'out' ? 'この回の★見込み: 0(アウト)' : `この回の★見込み: ★${p.roundYears}(${breakdown(p.kept, p.tokens)})`),
     );

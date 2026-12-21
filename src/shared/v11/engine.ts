@@ -11,7 +11,7 @@
  *   - 捨てる: ★なし、全員に見える捨て札へ。いつでも選べる(2026-12-22 オーナー決定)。
  * - 止めた人は★が確定。残り1人になっても続けてよい。山札が尽きたら残っている人は全員確定。
  * - アウトした人だけ、手錠が付いていれば手札3枚の数字を言える。2つ以上合えば手錠が外れる(ずっと)。外れても罰なし。答えたら手札をオープン。
- * - ゲーム終了時、手錠が外れている人は3回戦の★合計が2倍。一番多い人が勝ち(同点は同時優勝)。
+ * - ゲーム終了時、手錠が外れている人は3回戦の★合計に +★5(固定。2026-12-22 オーナー決定、それまでは×2)。一番多い人が勝ち(同点は同時優勝)。
  */
 
 import type { Rng } from '../types.js';
@@ -23,7 +23,6 @@ import {
   V10_HAND_SIZE,
   V10_MAX_NUMBER,
   V10_MIN_NUMBER,
-  V10_UNCUFFED_MULTIPLIER,
   type V10Card,
 } from '../v10/engine.js';
 
@@ -31,6 +30,8 @@ export const V11_RULES_VERSION = 11;
 export const V11_TOTAL_ROUNDS = 3;
 export const V11_MIN_PLAYERS = 2;
 export const V11_MAX_PLAYERS = 6;
+/** 手錠が外れている人のゲーム終了時のボーナス(3回戦の★合計に足す)。 */
+export const V11_UNCUFFED_BONUS = 5;
 
 export type V11Card = V10Card;
 
@@ -388,7 +389,7 @@ function endRound(state: GameStateV11): void {
 }
 
 export function v11FinalScore(p: V11PlayerState): number {
-  return p.total * (p.handcuffed ? 1 : V10_UNCUFFED_MULTIPLIER);
+  return p.total + (p.handcuffed ? 0 : V11_UNCUFFED_BONUS);
 }
 
 export function v11Winners(state: GameStateV11): string[] {

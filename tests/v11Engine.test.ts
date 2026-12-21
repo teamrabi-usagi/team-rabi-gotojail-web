@@ -10,6 +10,7 @@ import {
   stopV11,
   V11_TOTAL_ROUNDS,
   v11ChallengerId,
+  v11FinalScore,
   v11GiveTargets,
   v11RoundYears,
   v11ShareOf,
@@ -123,7 +124,7 @@ describe('ver11 turns', () => {
     expect(state.lastRoundSummary!.players[0]).toMatchObject({ playerId: 'a', years: 1 });
   });
 
-  it('doubles the total of uncuffed players at game end; start player rotates by round', () => {
+  it('adds a fixed +★5 (not ×2) for uncuffed players at game end; start player rotates by round', () => {
     const state = createGameStateV11(['a', 'b'], seededRng(5));
     for (let r = 1; r <= V11_TOTAL_ROUNDS; r++) {
       const first = r % 2 === 1 ? 'a' : 'b';
@@ -139,7 +140,9 @@ describe('ver11 turns', () => {
     expect(state.phase).toBe('game_end');
     expect(state.players.a!.total).toBe(8);
     expect(state.players.b!.total).toBe(4);
-    expect(state.winnerIds).toEqual(['a', 'b']);
+    expect(v11FinalScore(state.players.a!)).toBe(8);
+    expect(v11FinalScore(state.players.b!)).toBe(9); // 4 + 5
+    expect(state.winnerIds).toEqual(['b']);
   });
 });
 
