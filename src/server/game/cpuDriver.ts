@@ -20,6 +20,8 @@ import { createV7CpuMemory, decideV7CpuAction, v7CpuActionDelayMs, type V7CpuAct
 import { toV7View } from '../../shared/v7/view.js';
 import { decideV9CpuAction, v9CpuActionDelayMs, type V9CpuAction } from '../../shared/v9/cpu.js';
 import { toV9View } from '../../shared/v9/view.js';
+import { decideV10CpuAction, v10CpuActionDelayMs, type V10CpuAction } from '../../shared/v10/cpu.js';
+import { toV10View } from '../../shared/v10/view.js';
 import { broadcastGameStateRaw, broadcastHandsView, emitGameEndedIfNeeded, emitGuardEventResolved } from '../socket/handlers.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
@@ -36,6 +38,10 @@ interface V9CpuSlot {
   plan: { readonly type: V9CpuAction['type']; readonly dueAt: number } | null;
 }
 
+interface V10CpuSlot {
+  plan: { readonly type: V10CpuAction['type']; readonly dueAt: number } | null;
+}
+
 interface V7CpuSlot {
   readonly memory: V7CpuMemory;
   plan: { readonly type: V7CpuAction['type']; readonly dueAt: number } | null;
@@ -44,7 +50,7 @@ interface V7CpuSlot {
 export interface CpuDriverOptions {
   readonly tickMs?: number;
   /** 行動までの待ち時間。テストでは0にする(ver7のCPUにも同じ関数を使う)。 */
-  readonly delayMs?: (action: CpuAction | V7CpuAction | V9CpuAction, rng: Rng) => number;
+  readonly delayMs?: (action: CpuAction | V7CpuAction | V9CpuAction | V10CpuAction, rng: Rng) => number;
   readonly now?: () => number;
 }
 
@@ -63,6 +69,61 @@ export function startCpuDriver(
       : cpuActionDelayMs(action as CpuAction, r));
   const v7Slots = new Map<string, V7CpuSlot>();
   const v9Slots = new Map<string, V9CpuSlot>();
+  const v10Slots = new Map<string, V10CpuSlot>();
+
+  /** ver10のCPU1人ぶん: 考え直して、予定時刻が来ていれば実行する。 */
+  const tickV10 = (room: Room, cpu: RoomPlayer): void => {
+    const state = gameManager.getV10Game(room.code);
+    if (state === undefined || cpu.cpuLevel === null || state.players[cpu.id] === undefined) {
+      return;
+    }
+    const key = `${room.code}:${cpu.id}`;
+    let slot = v10Slots.get(key);
+    if (slot === undefined) {
+      slot = { plan: null };
+      v10Slots.set(key, slot);
+    }
+    const action = decideV10CpuAction({ playerId: cpu.id, level: cpu.cpuLevel, view: toV10View(state, cpu.id), rng });
+    if (action === null) {
+      slot.plan = null;
+      return;
+    }
+    if (slot.plan === null || slot.plan.type !== action.type) {
+      const wait = options.delayMs !== undefined ? options.delayMs(action, rng) : v10CpuActionDelayMs(action, rng);
+      slot.plan = { type: action.type, dueAt: now() + wait };
+    }
+    if (now() < slot.plan.dueAt) {
+      return;
+    }
+    slot.plan = null;
+    let ok = false;
+    switch (action.type) {
+      case 'draw':
+        ok = gameManager.drawV10(room, cpu.id, action.targetId, action.index).ok;
+        break;
+      case 'stop':
+        ok = gameManager.stopV10(room, cpu.id).ok;
+        break;
+      case 'challenge':
+        ok = gameManager.challengeV10(room, cpu.id, action.guess).ok;
+        break;
+      case 'readRoundResult':
+        ok = gameManager.readRoundResult(room, cpu.id).ok;
+        break;
+      case 'readyNextGame':
+        ok = gameManager.readyForNextGame(room, cpu.id).ok;
+        break;
+    }
+    if (!ok) {
+      return;
+    }
+    repository
+      .save(room.code, buildRoomSnapshot(room, null, Date.now(), null, null, gameManager.getV10Game(room.code) ?? null))
+      .catch((err: unknown) => {
+        console.error(`[persistence] failed to save room ${room.code}:`, err);
+      });
+    broadcastHandsView(io, store, gameManager, room);
+  };
 
   /** ver9のCPU1人ぶん: 考え直して、予定時刻が来ていれば実行する。 */
   const tickV9 = (room: Room, cpu: RoomPlayer): void => {
@@ -207,6 +268,10 @@ export function startCpuDriver(
           continue;
         }
         liveKeys.add(`${code}:${cpu.id}`);
+        if (gameManager.getV10Game(code) !== undefined) {
+          tickV10(room, cpu);
+          continue;
+        }
         if (gameManager.getV9Game(code) !== undefined) {
           tickV9(room, cpu);
           continue;
@@ -242,6 +307,9 @@ export function startCpuDriver(
     }
     for (const key of v9Slots.keys()) {
       if (!liveKeys.has(key)) v9Slots.delete(key);
+    }
+    for (const key of v10Slots.keys()) {
+      if (!liveKeys.has(key)) v10Slots.delete(key);
     }
   };
 

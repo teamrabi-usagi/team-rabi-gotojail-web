@@ -52,6 +52,18 @@ import {
   type V9PlayMode,
   type V9Result,
 } from '../../shared/v9/engine.js';
+import {
+  advanceFromRoundEndV10,
+  challengeV10,
+  createGameStateV10,
+  drawV10,
+  markReadyForNextGameV10,
+  markRoundResultReadV10,
+  stopV10,
+  V10_RULES_VERSION,
+  type GameStateV10,
+  type V10Result,
+} from '../../shared/v10/engine.js';
 import { isPresent, MAX_PLAYERS, MIN_PLAYERS, type Room, type StoreResult } from '../rooms/roomStore.js';
 
 function fail<T>(code: string, message: string): StoreResult<T> {
@@ -73,6 +85,8 @@ export class GameManager {
   private readonly v7Games = new Map<string, GameStateV7>();
   /** ver9のゲーム。ver6・ver7とは別に持つ。 */
   private readonly v9Games = new Map<string, GameStateV9>();
+  /** ver10のゲーム。他の版とは別に持つ。 */
+  private readonly v10Games = new Map<string, GameStateV10>();
 
   /** 乱数源。テストでは決定的な関数を差し替えられるようにしておく。 */
   constructor(private readonly rng: Rng = Math.random) {}
@@ -94,9 +108,46 @@ export class GameManager {
     return this.v9Games.get(code);
   }
 
-  /** 現在ゲームが進行中(status='playing')のroom codeを全て返す(ver6・ver7・ver9)。 */
+  getV10Game(code: string): GameStateV10 | undefined {
+    return this.v10Games.get(code);
+  }
+
+  /** 現在ゲームが進行中(status='playing')のroom codeを全て返す(ver6・ver7・ver9・ver10)。 */
   activeGameCodes(): readonly string[] {
-    return [...this.games.keys(), ...this.v7Games.keys(), ...this.v9Games.keys()];
+    return [...this.games.keys(), ...this.v7Games.keys(), ...this.v9Games.keys(), ...this.v10Games.keys()];
+  }
+
+  /** ver10のsnapshotを復元する。 */
+  hydrateV10Game(code: string, state: GameStateV10): boolean {
+    if (this.v10Games.has(code)) {
+      return true;
+    }
+    if ((state as Partial<GameStateV10>).rulesVersion !== V10_RULES_VERSION) {
+      return false;
+    }
+    this.v10Games.set(code, state);
+    return true;
+  }
+
+  private v10Op(room: Room, op: (state: GameStateV10) => V10Result): StoreResult<null> {
+    const state = this.v10Games.get(room.code);
+    if (state === undefined) {
+      return fail('NO_GAME', 'ver10のゲームは始まっていません');
+    }
+    const result = op(state);
+    return result.ok ? { ok: true, value: null } : fail(result.code, result.message);
+  }
+
+  drawV10(room: Room, playerId: string, targetId: string, index: number): StoreResult<null> {
+    return this.v10Op(room, (s) => drawV10(s, playerId, targetId, index));
+  }
+
+  stopV10(room: Room, playerId: string): StoreResult<null> {
+    return this.v10Op(room, (s) => stopV10(s, playerId));
+  }
+
+  challengeV10(room: Room, playerId: string, guess: readonly number[] | null): StoreResult<null> {
+    return this.v10Op(room, (s) => challengeV10(s, playerId, guess));
   }
 
   /** ver9のsnapshotを復元する。 */
@@ -241,7 +292,7 @@ export class GameManager {
   }
 
   /** ゲーム開始。hostのみ・lobby中のみ・2〜6人のみ・二重開始不可。 */
-  startGame(room: Room, requestingPlayerId: string): StoreResult<GameState | GameStateV7 | GameStateV9> {
+  startGame(room: Room, requestingPlayerId: string): StoreResult<GameState | GameStateV7 | GameStateV9 | GameStateV10> {
     if (room.status !== 'lobby') {
       return fail('INVALID_PHASE', 'このルームはすでに開始しているか終了しています');
     }
@@ -259,6 +310,13 @@ export class GameManager {
     this.games.delete(room.code);
     this.v7Games.delete(room.code);
     this.v9Games.delete(room.code);
+    this.v10Games.delete(room.code);
+    if (room.rulesVersion === 10) {
+      const v10 = createGameStateV10(playerIds, this.rng);
+      this.v10Games.set(room.code, v10);
+      room.status = 'playing';
+      return { ok: true, value: v10 };
+    }
     if (room.rulesVersion === 9) {
       if (room.players.length < V9_MIN_PLAYERS) {
         return fail('INVALID_PLAYER_COUNT', `ver9は${V9_MIN_PLAYERS}〜${MAX_PLAYERS}人で遊びます`);
@@ -308,6 +366,11 @@ export class GameManager {
 
   /** ラウンド結果の表示中に「読んだ」を押す。押した結果、全員が揃って次へ進んだらadvanced=true。 */
   readRoundResult(room: Room, playerId: string): StoreResult<{ advanced: boolean }> {
+    const v10 = this.v10Games.get(room.code);
+    if (v10 !== undefined) {
+      const r = markRoundResultReadV10(v10, playerId);
+      return r.ok ? { ok: true, value: { advanced: this.advanceRoundIfAllRead(room) } } : fail(r.code, r.message);
+    }
     const v9 = this.v9Games.get(room.code);
     if (v9 !== undefined) {
       const r = markRoundResultReadV9(v9, playerId);
@@ -334,6 +397,13 @@ export class GameManager {
    * 切断で条件が揃うこともあるので、disconnect時にも呼ぶ。
    */
   advanceRoundIfAllRead(room: Room): boolean {
+    const v10 = this.v10Games.get(room.code);
+    if (v10 !== undefined) {
+      if (v10.phase !== 'round_end' || !allConnectedReady(room, v10.roundResultReadyIds)) {
+        return false;
+      }
+      return advanceFromRoundEndV10(v10, this.rng).ok;
+    }
     const v9 = this.v9Games.get(room.code);
     if (v9 !== undefined) {
       if (v9.phase !== 'round_end' || !allConnectedReady(room, v9.roundResultReadyIds)) {
@@ -357,6 +427,11 @@ export class GameManager {
 
   /** 結果発表中に「次のゲームへ」を押す。押した結果、全員が揃って次のゲームが始まったらrestarted=true。 */
   readyForNextGame(room: Room, playerId: string): StoreResult<{ restarted: boolean }> {
+    const v10 = this.v10Games.get(room.code);
+    if (v10 !== undefined) {
+      const r = markReadyForNextGameV10(v10, playerId);
+      return r.ok ? { ok: true, value: { restarted: this.startNextGameIfAllReady(room) } } : fail(r.code, r.message);
+    }
     const v9 = this.v9Games.get(room.code);
     if (v9 !== undefined) {
       const r = markReadyForNextGameV9(v9, playerId);
@@ -383,6 +458,14 @@ export class GameManager {
    * 切断で条件が揃うこともあるので、disconnect時にも呼ぶ。
    */
   startNextGameIfAllReady(room: Room): boolean {
+    const v10 = this.v10Games.get(room.code);
+    if (v10 !== undefined) {
+      if (v10.phase !== 'game_end' || !allConnectedReady(room, v10.nextGameReadyIds)) {
+        return false;
+      }
+      this.v10Games.set(room.code, createGameStateV10(v10.playerOrder, this.rng));
+      return true;
+    }
     const v9 = this.v9Games.get(room.code);
     if (v9 !== undefined) {
       if (v9.phase !== 'game_end' || !allConnectedReady(room, v9.nextGameReadyIds)) {

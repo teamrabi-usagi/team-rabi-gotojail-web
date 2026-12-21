@@ -13,6 +13,7 @@ import { isCpuLevel, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import type { GameState } from '../../shared/game/state.js';
 import { isV7PlayMode, V7_DEFAULT_PLAY_MODE, type GameStateV7, type V7PlayMode } from '../../shared/v7/engine.js';
 import type { GameStateV9 } from '../../shared/v9/engine.js';
+import type { GameStateV10 } from '../../shared/v10/engine.js';
 import type { Room, RoomPlayer } from '../rooms/roomStore.js';
 
 export interface PersistedRoomPlayer {
@@ -44,6 +45,8 @@ export interface RoomSnapshot {
   readonly v7Game?: GameStateV7 | null;
   /** ver9のゲーム(ver9を入れる前のsnapshotには無い)。 */
   readonly v9Game?: GameStateV9 | null;
+  /** ver10のゲーム(ver10を入れる前のsnapshotには無い)。 */
+  readonly v10Game?: GameStateV10 | null;
   /** このsnapshotを保存した時刻(epoch ms)。TTL判定に使う。 */
   readonly updatedAt: number;
 }
@@ -55,6 +58,7 @@ export function buildRoomSnapshot(
   now: number,
   v7Game: GameStateV7 | null = null,
   v9Game: GameStateV9 | null = null,
+  v10Game: GameStateV10 | null = null,
 ): RoomSnapshot {
   return {
     room: {
@@ -68,6 +72,7 @@ export function buildRoomSnapshot(
     game,
     v7Game,
     v9Game,
+    v10Game,
     updatedAt: now,
   };
 }

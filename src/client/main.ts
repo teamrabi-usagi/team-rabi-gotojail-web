@@ -15,6 +15,8 @@ import { clearV7Overlay, renderV7GameView } from './ui/v7GameView.js';
 import type { V7View } from '../shared/v7/view.js';
 import { clearV9Overlay, renderV9GameView } from './ui/v9GameView.js';
 import type { V9View } from '../shared/v9/view.js';
+import { clearV10Overlay, renderV10GameView } from './ui/v10GameView.js';
+import type { V10View } from '../shared/v10/view.js';
 
 const appRoot = document.getElementById('app');
 if (appRoot === null) {
@@ -31,6 +33,8 @@ let winnerIds: readonly string[] | null = null;
 let currentV7View: V7View | null = null;
 /** ver9のゲーム中だけnullでない(本人視点のビュー)。 */
 let currentV9View: V9View | null = null;
+/** ver10のゲーム中だけnullでない(本人視点のビュー)。 */
+let currentV10View: V10View | null = null;
 
 const roundSummaries: RoundResolvedSummary[] = [];
 
@@ -133,6 +137,25 @@ function render(): void {
   if (self === null) {
     return;
   }
+  if (currentV10View !== null) {
+    clearV7Overlay();
+    clearV9Overlay();
+    renderV10GameView(
+      app,
+      currentV10View,
+      { names: namesMap(), disconnectedIds: disconnectedIds() },
+      {
+        onDraw: (targetId, index) => socket.emit('v10:draw', { targetId, index }),
+        onStop: () => socket.emit('v10:stop'),
+        onChallenge: (guess) => socket.emit('v10:challenge', { guess }),
+        onRead: () => socket.emit('game:roundResult:read'),
+        onNextGameReady: () => socket.emit('game:nextGame:ready'),
+        onSend: (text) => socket.emit('chat:send', { text }),
+      },
+    );
+    return;
+  }
+  clearV10Overlay();
   if (currentV9View !== null) {
     clearV7Overlay();
     renderV9GameView(
@@ -196,6 +219,18 @@ socket.on('game:state', (gameState) => {
   currentGameState = gameState;
   currentV7View = null;
   currentV9View = null;
+  currentV10View = null;
+  if (self !== null) {
+    render();
+  }
+});
+
+socket.on('v10:view', (view) => {
+  currentV10View = view;
+  currentV9View = null;
+  currentV7View = null;
+  currentGameState = null;
+  currentHandsView = null;
   if (self !== null) {
     render();
   }
@@ -203,6 +238,7 @@ socket.on('game:state', (gameState) => {
 
 socket.on('v9:view', (view) => {
   currentV9View = view;
+  currentV10View = null;
   currentV7View = null;
   currentGameState = null;
   currentHandsView = null;
@@ -213,6 +249,7 @@ socket.on('v9:view', (view) => {
 
 socket.on('v7:view', (view) => {
   currentV7View = view;
+  currentV10View = null;
   currentV9View = null;
   currentGameState = null;
   currentHandsView = null;

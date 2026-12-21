@@ -31,6 +31,7 @@ import { toV7View } from '../../shared/v7/view.js';
 import { isV7PlayMode } from '../../shared/v7/engine.js';
 import { toV9View } from '../../shared/v9/view.js';
 import { isV9PlayMode } from '../../shared/v9/engine.js';
+import { toV10View } from '../../shared/v10/view.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -85,6 +86,10 @@ export function registerSocketHandlers(
     if (v9Game !== null && !gameManager.hydrateV9Game(code, v9Game)) {
       room.status = 'lobby';
     }
+    const v10Game = snapshot.v10Game ?? null;
+    if (v10Game !== null && !gameManager.hydrateV10Game(code, v10Game)) {
+      room.status = 'lobby';
+    }
     store.hydrateRoom(room);
   }
 
@@ -94,7 +99,14 @@ export function registerSocketHandlers(
       const game = gameManager.getGame(room.code) ?? null;
       await repository.save(
         room.code,
-        buildRoomSnapshot(room, game, Date.now(), gameManager.getV7Game(room.code) ?? null, gameManager.getV9Game(room.code) ?? null),
+        buildRoomSnapshot(
+          room,
+          game,
+          Date.now(),
+          gameManager.getV7Game(room.code) ?? null,
+          gameManager.getV9Game(room.code) ?? null,
+          gameManager.getV10Game(room.code) ?? null,
+        ),
       );
       return true;
     } catch (err) {
@@ -220,6 +232,17 @@ export function registerSocketHandlers(
           ? gameManager.playV9(room, id, Number(payload?.index), payload.mode)
           : { ok: false, code: 'INVALID_MODE', message: '表か罠を選んでください' },
       )(),
+    );
+    // ver10: 同じ作法。
+    socket.on('v10:draw', (payload) =>
+      void onV7((room, id) => gameManager.drawV10(room, id, String(payload?.targetId ?? ''), Number(payload?.index)))(),
+    );
+    socket.on('v10:stop', () => void onV7((room, id) => gameManager.stopV10(room, id))());
+    socket.on('v10:challenge', (payload) =>
+      void onV7((room, id) => {
+        const guess = payload?.guess;
+        return gameManager.challengeV10(room, id, Array.isArray(guess) ? guess.map(Number) : null);
+      })(),
     );
 
     socket.on('room:removeCpu', async (payload) => {
@@ -585,6 +608,16 @@ export function broadcastGameStateRaw(io: AppServer, store: RoomStore, gameManag
  */
 export function broadcastHandsView(io: AppServer, store: RoomStore, gameManager: GameManager, room: Room): void {
   if (store.getRoom(room.code) === undefined) {
+    return;
+  }
+
+  const v10 = gameManager.getV10Game(room.code);
+  if (v10 !== undefined) {
+    for (const player of room.players) {
+      if (player.socketId !== null) {
+        io.to(player.socketId).emit('v10:view', toV10View(v10, player.id));
+      }
+    }
     return;
   }
 
