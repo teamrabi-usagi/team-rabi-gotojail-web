@@ -72,6 +72,7 @@ import {
   markReadyForNextGameV11,
   markRoundResultReadV11,
   placeV11,
+  discardV11,
   stopV11,
   V11_RULES_VERSION,
   type GameStateV11,
@@ -163,6 +164,10 @@ export class GameManager {
 
   placeV11(room: Room, playerId: string, toId: string | null): StoreResult<null> {
     return this.v11Op(room, (s) => placeV11(s, playerId, toId));
+  }
+
+  discardV11(room: Room, playerId: string): StoreResult<null> {
+    return this.v11Op(room, (s) => discardV11(s, playerId));
   }
 
   stopV11(room: Room, playerId: string): StoreResult<null> {

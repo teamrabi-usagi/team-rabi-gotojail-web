@@ -19,6 +19,7 @@ export type V11CpuAction =
   | { readonly type: 'draw' }
   | { readonly type: 'stop' }
   | { readonly type: 'place'; readonly toId: string | null }
+  | { readonly type: 'discard' }
   | { readonly type: 'challenge'; readonly guess: readonly number[] }
   | { readonly type: 'readRoundResult' }
   | { readonly type: 'readyNextGame' };
@@ -141,6 +142,8 @@ export function decideV11CpuAction(ctx: V11CpuContext): V11CpuAction | null {
       const to = level === 'hard' ? lowestScorer(targets) : targets[0]!;
       return { type: 'place', toId: to.playerId };
     }
+    // 渡せる相手がいなくて、置くと見込みがマイナスなら捨てる(★なし)。
+    if (targets.length === 0 && self < 0) return { type: 'discard' };
     return { type: 'place', toId: null };
   }
 
@@ -163,6 +166,7 @@ export function v11CpuActionDelayMs(action: V11CpuAction, rng: Rng): number {
     case 'stop':
       return between(800, 1600);
     case 'place':
+    case 'discard':
       return between(1000, 2200);
     case 'challenge':
       return between(1500, 3000);

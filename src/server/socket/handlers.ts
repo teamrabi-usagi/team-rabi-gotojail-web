@@ -255,6 +255,7 @@ export function registerSocketHandlers(
     socket.on('v11:place', (payload) =>
       void onV7((room, id) => gameManager.placeV11(room, id, typeof payload?.toId === 'string' ? payload.toId : null))(),
     );
+    socket.on('v11:discard', () => void onV7((room, id) => gameManager.discardV11(room, id))());
     socket.on('v11:stop', () => void onV7((room, id) => gameManager.stopV11(room, id))());
     socket.on('v11:challenge', (payload) =>
       void onV7((room, id) => {

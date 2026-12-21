@@ -4,6 +4,7 @@ import {
   advanceFromRoundEndV11,
   challengeV11,
   createGameStateV11,
+  discardV11,
   drawV11,
   placeV11,
   stopV11,
@@ -142,6 +143,49 @@ describe('ver11 turns', () => {
   });
 });
 
+describe('ver11 discard (owner 12/22)', () => {
+  it('can discard only when nobody can take the card; no ★, card goes to the public discard', () => {
+    const state = createGameStateV11(['a', 'b', 'c'], seededRng(40));
+    setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 14] }, [3, 3, 6, 14]);
+    drawV11(state, 'a'); // 14: b も c も手札に14 → 渡せる相手なし
+    expect(toV11View(state, 'a').giveTargets).toEqual([]);
+    expect(discardV11(state, 'a').ok).toBe(true);
+    expect(state.players.a!.kept).toEqual([]);
+    expect(state.players.a!.tokens).toBe(0);
+    expect(state.discard.map((c) => c.number)).toEqual([14]);
+    expect(state.events.at(-1)).toMatchObject({ kind: 'place', playerId: 'a', result: 'discarded' });
+    expect(v11TurnPlayerId(state)).toBe('b');
+
+    drawV11(state, 'b'); // 6: a と c に渡せる
+    expect(discardV11(state, 'b')).toMatchObject({ ok: false, code: 'CAN_GIVE' });
+    expect(placeV11(state, 'b', null).ok).toBe(true); // 置くこともできる
+    expect(discardV11(state, 'c')).toMatchObject({ ok: false, code: 'NO_CARD' });
+  });
+
+  it('can discard when everyone else has stopped; placing is still allowed', () => {
+    const state = createGameStateV11(['a', 'b'], seededRng(41));
+    setup(state, { a: [1, 7, 12], b: [2, 9, 14] }, [3, 3, 5, 6]);
+    stopV11(state, 'a');
+    drawV11(state, 'b'); // 6
+    expect(discardV11(state, 'b').ok).toBe(true);
+    drawV11(state, 'b'); // 5
+    expect(placeV11(state, 'b', null).ok).toBe(true);
+    expect(v11RoundYears(state.players.b!)).toBe(1); // 5(★1)
+  });
+
+  it('CPU (normal/hard) discards when nobody can take it and placing would be a sure out', () => {
+    const state = createGameStateV11(['a', 'b'], seededRng(42));
+    setup(state, { a: [1, 7, 12], b: [2, 9, 14] }, [3, 3, 13]);
+    state.players.a!.kept = [{ card: card(13), fromId: null }, { card: card(15), fromId: null }];
+    state.players.b!.status = 'stopped'; // b はもう止めている
+    expect(v11TurnPlayerId(state)).toBe('a');
+    drawV11(state, 'a'); // 13: 手元にもう13 → 置くとアウト確実
+    for (const level of ['normal', 'hard'] as const) {
+      expect(decideV11CpuAction({ playerId: 'a', level, view: toV11View(state, 'a'), rng: seededRng(1) })).toEqual({ type: 'discard' });
+    }
+  });
+});
+
 describe('ver11 CPU', () => {
   it('normal/hard give rather than place a card they already keep; hard gives to the lowest scorer', () => {
     const state = createGameStateV11(['a', 'b', 'c'], seededRng(6));
@@ -178,6 +222,8 @@ describe('ver11 CPU', () => {
             ? drawV11(state, actor)
             : action.type === 'place'
               ? placeV11(state, actor, action.toId)
+              : action.type === 'discard'
+                ? discardV11(state, actor)
               : action.type === 'stop'
                 ? stopV11(state, actor)
                 : action.type === 'challenge'

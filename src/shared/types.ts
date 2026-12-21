@@ -165,6 +165,8 @@ export interface ClientToServerEvents {
   'v11:draw': () => void;
   /** ver11: 引いた札を置く。toId=null は自分の手元、それ以外はその人に渡して山分け。 */
   'v11:place': (payload: { toId: string | null }) => void;
+  /** ver11: 引いた札を捨てる(渡せる相手が1人もいない時だけ。★なし)。 */
+  'v11:discard': () => void;
   /** ver11: 自分の手番に止める。 */
   'v11:stop': () => void;
   /** ver11: アウトした直後の言い当て。guess=null はパス。 */

@@ -1522,3 +1522,9 @@ tr.v10-ref-g4 td:first-child { border-left: 6px solid #9a6fd6; }
   color: #1d1a16;
   background: #6b5a48;
 }
+.v11-discard-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}

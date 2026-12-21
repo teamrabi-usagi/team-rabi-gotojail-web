@@ -152,6 +152,7 @@ function render(): void {
       {
         onDraw: () => socket.emit('v11:draw'),
         onPlace: (toId) => socket.emit('v11:place', { toId }),
+        onDiscard: () => socket.emit('v11:discard'),
         onStop: () => socket.emit('v11:stop'),
         onChallenge: (guess) => socket.emit('v11:challenge', { guess }),
         onRead: () => socket.emit('game:roundResult:read'),

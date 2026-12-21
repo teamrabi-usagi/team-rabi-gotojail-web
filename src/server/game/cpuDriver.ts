@@ -111,6 +111,9 @@ export function startCpuDriver(
       case 'place':
         ok = gameManager.placeV11(room, cpu.id, action.toId).ok;
         break;
+      case 'discard':
+        ok = gameManager.discardV11(room, cpu.id).ok;
+        break;
       case 'stop':
         ok = gameManager.stopV11(room, cpu.id).ok;
         break;
