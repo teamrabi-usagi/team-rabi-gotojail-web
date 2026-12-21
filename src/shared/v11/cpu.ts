@@ -2,7 +2,7 @@
  * ver11 の CPU の思考(純粋TS)。材料は本人視点のビュー(toV11View(state, 本人))だけ。
  * 自分の手札は見えないので、見えている札(他人の手札・全員の手元・捨て札・引いた札)から「自分の手札3枚」の見込みを数える(ver10 の数え方を使う)。
  * - easy: ランダム寄り(適当に止め、置くか渡すかも半々、渡す相手もランダム)。
- * - normal: 引いた札が自分の手札にある見込み(=危険)を数え、置く(★×(1−危険) − 危険×今の★)と渡す(山分けの値)を比べる。
+ * - normal: 引いた札が自分の手札にある見込み(=危険)を数え、置く(★×(1−危険) − 危険×今の★)・渡す(山分けの値)・捨てる(0)を比べる。
  *   ★が10以上たまったら止める(残り自分だけなら5以上)。
  * - hard: normal に加えて、止めるかどうかを「次の1枚の期待値(置く/渡すの良い方の平均)」で決め、渡す相手は点の低い人を選ぶ。
  * 言い当ては外れても罰がないので、easy はくじ引き、normal/hard は一番ありそうな3枚を言う。
@@ -134,6 +134,7 @@ export function decideV11CpuAction(ctx: V11CpuContext): V11CpuAction | null {
     const targets = view.players.filter((p) => view.giveTargets.includes(p.playerId));
     if (level === 'easy') {
       if (targets.length > 0 && rng() < 0.5) return { type: 'place', toId: targets[Math.floor(rng() * targets.length)]!.playerId };
+      if (rng() < 0.1) return { type: 'discard' };
       return { type: 'place', toId: null };
     }
     const self = v11SelfValue(me, candidates(view), card);
@@ -142,8 +143,8 @@ export function decideV11CpuAction(ctx: V11CpuContext): V11CpuAction | null {
       const to = level === 'hard' ? lowestScorer(targets) : targets[0]!;
       return { type: 'place', toId: to.playerId };
     }
-    // 渡せる相手がいなくて、置くと見込みがマイナスなら捨てる(★なし)。
-    if (targets.length === 0 && self < 0) return { type: 'discard' };
+    // 置く・渡す・捨てる(0)のうち一番よいもの。
+    if (self < 0) return { type: 'discard' };
     return { type: 'place', toId: null };
   }
 

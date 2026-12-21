@@ -7,8 +7,8 @@
  *   引いた札は次のどちらかに置く。置いたら次の人の手番。
  *   - 自分の手元: 札の★がまるごと点。自分の手札か自分の手元(渡された札も含む)に同じ数字があればアウト(その回の★を全部失う)。
  *   - 他の人に渡して山分け: まだ残っている人の手元に置く。相手は山分けの値をもらい、渡した人も同じ値の★トークンをもらう。
- *     相手の手札か手元に同じ数字があれば渡せない。渡せる相手がいなければ、自分の手元に置くか捨てる(★なし、捨て札へ)。
- *     (捨てるのは 2026-12-22 オーナー決定。渡せる相手が1人でもいる時は捨てられない)
+ *     相手の手札か手元に同じ数字があれば渡せない。
+ *   - 捨てる: ★なし、全員に見える捨て札へ。いつでも選べる(2026-12-22 オーナー決定)。
  * - 止めた人は★が確定。残り1人になっても続けてよい。山札が尽きたら残っている人は全員確定。
  * - アウトした人だけ、手錠が付いていれば手札3枚の数字を言える。2つ以上合えば手錠が外れる(ずっと)。外れても罰なし。答えたら手札をオープン。
  * - ゲーム終了時、手錠が外れている人は3回戦の★合計が2倍。一番多い人が勝ち(同点は同時優勝)。
@@ -338,13 +338,12 @@ export function placeV11(state: GameStateV11, playerId: string, toId: string | n
   return { ok: true };
 }
 
-/** 捨てる: 引いた札を渡せる相手が1人もいない時だけ。★は何ももらえず、札は全員に見える捨て札へ。 */
+/** 捨てる: いつでも選べる。★は何ももらえず、札は全員に見える捨て札へ。 */
 export function discardV11(state: GameStateV11, playerId: string): V11Result {
   const bad = checkTurn(state, playerId);
   if (bad !== null) return bad;
   const card = state.pendingCard;
   if (card === null) return fail('NO_CARD', '先に山札から1枚引いてください');
-  if (v11GiveTargets(state, playerId, card).length > 0) return fail('CAN_GIVE', '渡せる相手がいるので捨てられません');
   state.discard.push(card);
   state.pendingCard = null;
   state.events.push({ kind: 'place', seq: ++state.eventSeq, playerId, card, toId: null, result: 'discarded', clashWith: null, share: 0, lostYears: 0 });

@@ -60,7 +60,7 @@ function cardEl(card: V10Card | null, opts: { big?: boolean; note?: string; extr
     const copies = dots(v10CopiesOf(card.number));
     e.appendChild(el('div', 'v10-card-dots v10-card-dots--left', copies));
     e.appendChild(el('div', 'v10-card-dots v10-card-dots--right', copies));
-    e.appendChild(el('div', 'v10-card-num', String(card.number)));
+    e.appendChild(el('div', `v10-card-num${card.number === 6 || card.number === 9 ? ' card-num--69' : ''}`, String(card.number)));
     e.appendChild(el('div', 'v10-card-stars', stars(card.stars)));
   }
   if (opts.note !== undefined && opts.note !== '') e.appendChild(el('div', 'v10-card-note', opts.note));

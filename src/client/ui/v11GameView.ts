@@ -1,7 +1,7 @@
 /**
  * ver11(置くか渡して山分け)のゲーム画面。サーバーから届く本人視点のビュー(`v11:view`)だけで描く。
  * - 席: 状態・手錠・この回の★見込み(手元・渡された札・山分けトークン)・手札(本人は裏3枚)・手元。
- * - 自分の手番: 「山札から1枚引く」か「止める」。引いたら「自分の手元に置く」か「○○に渡す(山分け)」(渡せる相手がいなければ「捨てる」も)。
+ * - 自分の手番: 「山札から1枚引く」か「止める」。引いたら「自分の手元に置く」か「○○に渡す(山分け)」か「捨てる(★なし)」。
  * - カード: ★は「★2」のように数字で書く。上側に「自分：★2(相手：★1)」、下側は逆向きに「相手：★1(自分：★2)」。
  *   自分で置いた札は「自分」側が上、渡された札は「相手」側が上(札ごと逆さ)。
  * - 言い当て: アウトした直後、手錠が付いていれば 1〜15 から3つ選ぶ(パス可。2つ以上合えば手錠が外れる)。
@@ -40,6 +40,11 @@ function who(view: V11View, ctx: V11Context, playerId: string): string {
   return playerId === view.viewerPlayerId ? 'あなた' : (ctx.names.get(playerId) ?? '(不明なプレイヤー)');
 }
 
+/** 6 と 9 は上下逆さでも見分けられるように下線を付ける。 */
+function numClass(n: number): string {
+  return n === 6 || n === 9 ? ' card-num--69' : '';
+}
+
 function dots(n: number): string {
   return '●'.repeat(n);
 }
@@ -73,7 +78,7 @@ function cardEl(card: V11Card | null, opts: { size?: 'big' | 'mid'; note?: strin
     bottom.appendChild(el('div', 'v11-half-main', `相手：★${share}`));
     bottom.appendChild(el('div', 'v11-half-sub', `(自分：★${self})`));
     e.appendChild(top);
-    e.appendChild(el('div', 'v11-card-num', String(card.number)));
+    e.appendChild(el('div', `v11-card-num${numClass(card.number)}`, String(card.number)));
     e.appendChild(bottom);
   }
   wrap.appendChild(e);
@@ -130,7 +135,7 @@ function eventText(view: V11View, ctx: V11Context, e: V11Event): string {
   switch (e.kind) {
     case 'place':
       if (e.result === 'given') return `${who(view, ctx, e.playerId)}が ${cardName(e.card)} を${who(view, ctx, e.toId!)}に渡した(各★${e.share})`;
-      if (e.result === 'discarded') return `${who(view, ctx, e.playerId)}が ${cardName(e.card)} を捨てた(渡せる相手がいない)`;
+      if (e.result === 'discarded') return `${who(view, ctx, e.playerId)}が ${cardName(e.card)} を捨てた`;
       if (e.result === 'safe') return `${who(view, ctx, e.playerId)}が ${cardName(e.card)} を自分の手元に置いた(+★${e.card.stars})`;
       return `📣 ${who(view, ctx, e.playerId)}が ${cardName(e.card)} を手元に置いてアウト!(${e.clashWith === 'kept' ? '手元' : '手札'}に同じ数字。この回の★${e.lostYears} を失った)`;
     case 'stop':
@@ -286,7 +291,7 @@ function challengePanel(view: V11View, callbacks: V11Callbacks): HTMLElement {
   const slots = el('div', 'v10-card-row');
   for (let i = 0; i < 3; i++) {
     const n = sorted[i];
-    slots.appendChild(el('div', `v11-guess-slot${n === undefined ? '' : ` v10-g${v10GroupOf(n).group}`}`, n === undefined ? '?' : String(n)));
+    slots.appendChild(el('div', `v11-guess-slot${n === undefined ? '' : ` v10-g${v10GroupOf(n).group}${numClass(n)}`}`, n === undefined ? '?' : String(n)));
   }
   panel.appendChild(slots);
   const grid = el('div', 'v10-number-grid');
@@ -404,14 +409,12 @@ function actionPanel(view: V11View, ctx: V11Context, callbacks: V11Callbacks): H
       b.addEventListener('click', () => callbacks.onPlace(p.playerId));
       opts.appendChild(b);
     }
-    if (view.giveTargets.length === 0) {
-      const row = el('div', 'v11-discard-row');
-      row.appendChild(el('div', 'lobby-note', '渡せる相手がいないので、自分の手元に置くか、捨てられます。'));
-      const discard = el('button', 'secondary', '🗑 捨てる(★なし)');
-      discard.addEventListener('click', callbacks.onDiscard);
-      row.appendChild(discard);
-      opts.appendChild(row);
-    }
+    const row = el('div', 'v11-discard-row');
+    if (view.giveTargets.length === 0) row.appendChild(el('div', 'lobby-note', '渡せる相手がいません。'));
+    const discard = el('button', 'secondary', '🗑 捨てる(★なし)');
+    discard.addEventListener('click', callbacks.onDiscard);
+    row.appendChild(discard);
+    opts.appendChild(row);
     body.appendChild(opts);
   }
   panel.appendChild(body);

@@ -1528,3 +1528,9 @@ tr.v10-ref-g4 td:first-child { border-left: 6px solid #9a6fd6; }
   gap: 8px;
   align-items: center;
 }
+/* 6 と 9 は上下逆さでも見分けられるように下線(ver10・ver11 の札) */
+.card-num--69 {
+  text-decoration: underline;
+  text-decoration-thickness: 0.12em;
+  text-underline-offset: 0.12em;
+}

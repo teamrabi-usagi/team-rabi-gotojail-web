@@ -144,7 +144,7 @@ describe('ver11 turns', () => {
 });
 
 describe('ver11 discard (owner 12/22)', () => {
-  it('can discard only when nobody can take the card; no ★, card goes to the public discard', () => {
+  it('can always discard (even when someone could take it); no ★, card goes to the public discard', () => {
     const state = createGameStateV11(['a', 'b', 'c'], seededRng(40));
     setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 14] }, [3, 3, 6, 14]);
     drawV11(state, 'a'); // 14: b も c も手札に14 → 渡せる相手なし
@@ -156,10 +156,14 @@ describe('ver11 discard (owner 12/22)', () => {
     expect(state.events.at(-1)).toMatchObject({ kind: 'place', playerId: 'a', result: 'discarded' });
     expect(v11TurnPlayerId(state)).toBe('b');
 
-    drawV11(state, 'b'); // 6: a と c に渡せる
-    expect(discardV11(state, 'b')).toMatchObject({ ok: false, code: 'CAN_GIVE' });
-    expect(placeV11(state, 'b', null).ok).toBe(true); // 置くこともできる
+    drawV11(state, 'b'); // 6: a と c に渡せるが、捨ててもよい
+    expect(toV11View(state, 'b').giveTargets).toEqual(['a', 'c']);
+    expect(discardV11(state, 'b').ok).toBe(true);
+    expect(state.players.b!.tokens).toBe(0);
+    expect(state.discard.map((c) => c.number)).toEqual([14, 6]);
     expect(discardV11(state, 'c')).toMatchObject({ ok: false, code: 'NO_CARD' });
+    drawV11(state, 'c'); // 3
+    expect(placeV11(state, 'c', null).ok).toBe(true); // 置くこともできる
   });
 
   it('can discard when everyone else has stopped; placing is still allowed', () => {
@@ -171,6 +175,19 @@ describe('ver11 discard (owner 12/22)', () => {
     drawV11(state, 'b'); // 5
     expect(placeV11(state, 'b', null).ok).toBe(true);
     expect(v11RoundYears(state.players.b!)).toBe(1); // 5(★1)
+  });
+
+  it('CPU (normal/hard) picks the best of place / give / discard(0)', () => {
+    const state = createGameStateV11(['a', 'b', 'c'], seededRng(43));
+    setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 15] }, [card(3), card(3), card(15, true)]);
+    state.players.a!.kept = [{ card: card(10), fromId: null }];
+    drawV11(state, 'a'); // 15 ★5: c は手札に15 → b にだけ渡せる。置くと★5×(1−危険) − 危険×★2
+    const view = toV11View(state, 'a');
+    for (const level of ['normal', 'hard'] as const) {
+      const a = decideV11CpuAction({ playerId: 'a', level, view, rng: seededRng(1) });
+      // 15 は7枚中5枚が見えていない → 手札にある見込みが高いので、置くより渡す(各★3)
+      expect(a).toEqual({ type: 'place', toId: 'b' });
+    }
   });
 
   it('CPU (normal/hard) discards when nobody can take it and placing would be a sure out', () => {
