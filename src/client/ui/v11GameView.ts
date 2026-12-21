@@ -2,8 +2,8 @@
  * ver11(置くか渡して山分け)のゲーム画面。サーバーから届く本人視点のビュー(`v11:view`)だけで描く。
  * - 席: 状態・手錠・この回の★見込み(手元・渡された札・山分けトークン)・手札(本人は裏3枚)・手元。
  * - 自分の手番: 「山札から1枚引く」か「止める」。引いたら「自分の手元に置く」か「○○に渡す(山分け)」か「捨てる(★なし)」。
- * - カード: ★は「★2」のように数字で書く。上側に「自分：★2(相手：★1)」、下側は逆向きに「相手：★1(自分：★2)」。
- *   自分で置いた札は「自分」側が上、渡された札は「相手」側が上(札ごと逆さ)。
+ * - カード: ★は「★2」のように数字で書く。上側に「自分：★2(山分け：★1)」、下側は逆向きに「山分け：★1(自分：★2)」。
+ *   自分で置いた札は「自分」側が上、渡された札は「山分け」側が上(札ごと逆さ)。
  * - 言い当て: アウトした直後、手錠が付いていれば 1〜15 から3つ選ぶ(パス可。2つ以上合えば手錠が外れる)。
  * - カード内訳(山分けの値つき)はいつも表示。ログ・話す(定型文)・★の表・回戦の結果/結果発表のオーバーレイ。
  */
@@ -55,8 +55,8 @@ function cardName(c: V11Card): string {
 }
 
 /**
- * ver11 の札。上側に「自分：★n(相手：★m)」、下側は逆向きに「相手：★m(自分：★n)」。
- * received=true(渡された札)は札ごと逆さにして「相手」側を上に見せる。
+ * ver11 の札。上側に「自分：★n(山分け：★m)」、下側は逆向きに「山分け：★m(自分：★n)」。
+ * received=true(渡された札)は札ごと逆さにして「山分け」側を上に見せる。
  */
 function cardEl(card: V11Card | null, opts: { size?: 'big' | 'mid'; note?: string; received?: boolean; extraClass?: string } = {}): HTMLElement {
   const groupClass = card === null ? ' v10-card--back' : ` v10-g${card.group}${card.bonus ? ' v10-card--bonus' : ''}`;
@@ -73,9 +73,9 @@ function cardEl(card: V11Card | null, opts: { size?: 'big' | 'mid'; note?: strin
     e.appendChild(el('div', 'v10-card-dots v10-card-dots--right', copies));
     const top = el('div', 'v11-half');
     top.appendChild(el('div', 'v11-half-main', `自分：★${self}`));
-    top.appendChild(el('div', 'v11-half-sub', `(相手：★${share})`));
+    top.appendChild(el('div', 'v11-half-sub', `(山分け：★${share})`));
     const bottom = el('div', 'v11-half v11-half--flip');
-    bottom.appendChild(el('div', 'v11-half-main', `相手：★${share}`));
+    bottom.appendChild(el('div', 'v11-half-main', `山分け：★${share}`));
     bottom.appendChild(el('div', 'v11-half-sub', `(自分：★${self})`));
     e.appendChild(top);
     e.appendChild(el('div', `v11-card-num${numClass(card.number)}`, String(card.number)));
@@ -156,8 +156,8 @@ function compositionStrip(view: V11View): HTMLElement {
     const chip = el('div', `v10-comp-chip v10-g${g.group}`);
     chip.appendChild(el('b', '', `グループ${g.group}`));
     chip.appendChild(el('span', 'v10-comp-range', `${g.from}〜${g.to}`));
-    chip.appendChild(el('span', '', `各${g.copies}枚 自分：★${g.stars} / 相手：★${v11ShareOf(g.stars)}`));
-    chip.appendChild(el('span', 'v10-comp-bonus', `上乗せ ${g.bonusNumbers.join('・')}: 自分：★${g.stars + 1} / 相手：★${v11ShareOf(g.stars + 1)}`));
+    chip.appendChild(el('span', '', `各${g.copies}枚 自分：★${g.stars} / 山分け：★${v11ShareOf(g.stars)}`));
+    chip.appendChild(el('span', 'v10-comp-bonus', `上乗せ ${g.bonusNumbers.join('・')}: 自分：★${g.stars + 1} / 山分け：★${v11ShareOf(g.stars + 1)}`));
     strip.appendChild(chip);
   }
   const total = V10_GROUPS.reduce((s, g) => s + (g.to - g.from + 1) * g.copies, 0);
