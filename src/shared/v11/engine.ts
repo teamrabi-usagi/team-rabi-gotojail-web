@@ -51,7 +51,7 @@ export interface V11KeptCard {
 
 export interface V11PlayerState {
   readonly playerId: string;
-  /** 手札(昇順。本人には見えない。回戦のあいだ固定)。 */
+  /** 手札(配られた順のまま。並べ替えない。本人には見えない。回戦のあいだ固定)。 */
   hand: V11Card[];
   kept: V11KeptCard[];
   /** 渡して山分けでもらった★トークン。 */
@@ -209,7 +209,7 @@ function startRound(state: GameStateV11, rng: Rng): void {
   for (let k = 0; k < V10_HAND_SIZE; k++) {
     for (const id of state.playerOrder) state.players[id]!.hand.push(state.deck.pop()!);
   }
-  for (const id of state.playerOrder) state.players[id]!.hand.sort((a, b) => a.number - b.number || a.id - b.id);
+  // 手札は昇順に並べず、配られた順のまま(2026-12-22 オーナー決定)。
   state.currentTurnId = state.playerOrder[(state.roundNo - 1) % state.playerOrder.length]!;
 }
 

@@ -44,6 +44,25 @@ describe('ver11 share values', () => {
 });
 
 describe('ver11 turns', () => {
+  it('keeps hands in dealt order (not sorted); the guess still ignores order', () => {
+    let unsorted = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const s = createGameStateV11(['a', 'b', 'c'], seededRng(seed));
+      for (const id of ['a', 'b', 'c']) {
+        const h = s.players[id]!.hand.map((c) => c.number);
+        if (h.some((n, i) => i > 0 && n < h[i - 1]!)) unsorted++;
+      }
+    }
+    expect(unsorted).toBeGreaterThan(0);
+    const state = createGameStateV11(['a', 'b', 'c'], seededRng(50));
+    state.players.a!.hand = [card(12), card(3), card(7)];
+    state.players.a!.status = 'out';
+    state.challengeQueue = ['a'];
+    expect(challengeV11(state, 'a', [3, 7, 1]).ok).toBe(true); // 順番は問わない。2つ合えば外れる
+    expect(state.players.a!.handcuffed).toBe(false);
+    expect(state.players.a!.hand.map((c) => c.number)).toEqual([12, 3, 7]); // 並べ替えない
+  });
+
   it('deals 3 fixed cards each, burns 5; draw then place, 1 card per turn', () => {
     const state = createGameStateV11(['a', 'b', 'c'], seededRng(1));
     expect(state.burned).toHaveLength(5);
