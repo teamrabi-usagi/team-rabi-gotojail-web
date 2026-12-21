@@ -38,8 +38,8 @@ function setup(state: GameStateV11, hands: Record<string, number[]>, deck: V11Ca
 }
 
 describe('ver11 share values', () => {
-  it('★1→1, ★2→1, ★3→2, ★4→2, ★5→3', () => {
-    expect([1, 2, 3, 4, 5].map(v11ShareOf)).toEqual([1, 1, 2, 2, 3]);
+  it('★1→1, ★2→1, ★3→2, ★4→2, ★5→2', () => {
+    expect([1, 2, 3, 4, 5].map(v11ShareOf)).toEqual([1, 1, 2, 2, 2]);
   });
 });
 
@@ -61,17 +61,17 @@ describe('ver11 turns', () => {
 
   it('giving: both get the share value; cannot give to someone with the same number, or to stopped players', () => {
     const state = createGameStateV11(['a', 'b', 'c'], seededRng(2));
-    const fourteen = card(14, true); // ★5 → 山分け 各3
+    const fourteen = card(14, true); // ★5 → 山分け 各2
     setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 15] }, [card(3), card(3), fourteen]);
     drawV11(state, 'a');
     expect(v11GiveTargets(state, 'a', fourteen)).toEqual(['c']); // b は手札に14がある
     expect(placeV11(state, 'a', 'b')).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
     expect(placeV11(state, 'a', 'c').ok).toBe(true);
-    expect(state.players.a!.tokens).toBe(3);
+    expect(state.players.a!.tokens).toBe(2);
     expect(state.players.c!.kept).toEqual([{ card: fourteen, fromId: 'a' }]);
-    expect(v11RoundYears(state.players.c!)).toBe(3);
+    expect(v11RoundYears(state.players.c!)).toBe(2);
     const ev = state.events.at(-1)!;
-    expect(ev).toMatchObject({ kind: 'place', toId: 'c', result: 'given', share: 3 });
+    expect(ev).toMatchObject({ kind: 'place', toId: 'c', result: 'given', share: 2 });
 
     stopV11(state, 'b');
     expect(v11TurnPlayerId(state)).toBe('c');
@@ -183,12 +183,12 @@ describe('ver11 discard (owner 12/22)', () => {
   it('CPU (normal/hard) picks the best of place / give / discard(0)', () => {
     const state = createGameStateV11(['a', 'b', 'c'], seededRng(43));
     setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 15] }, [card(3), card(3), card(15, true)]);
-    state.players.a!.kept = [{ card: card(10), fromId: null }];
-    drawV11(state, 'a'); // 15 ★5: c は手札に15 → b にだけ渡せる。置くと★5×(1−危険) − 危険×★2
+    state.players.a!.kept = [10, 11, 13].map((n) => ({ card: card(n), fromId: null }));
+    drawV11(state, 'a'); // 15 ★5: c は手札に15 → b にだけ渡せる。置くと★5×(1−危険) − 危険×★8
     const view = toV11View(state, 'a');
     for (const level of ['normal', 'hard'] as const) {
       const a = decideV11CpuAction({ playerId: 'a', level, view, rng: seededRng(1) });
-      // 15 は7枚中5枚が見えていない → 手札にある見込みが高いので、置くより渡す(各★3)
+      // 15 は7枚中5枚が見えていない → 手札にある見込みがあり、今の★8 を失う危険が大きいので、置くより渡す(各★2)
       expect(a).toEqual({ type: 'place', toId: 'b' });
     }
   });

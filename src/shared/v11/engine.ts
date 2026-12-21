@@ -35,9 +35,9 @@ export const V11_UNCUFFED_BONUS = 5;
 
 export type V11Card = V10Card;
 
-/** 山分けの値(渡した人と渡された人がそれぞれもらう★)。★1→1、★2→1、★3→2、★4→2、★5→3。 */
+/** 山分けの値(渡した人と渡された人がそれぞれもらう★)。★1→1、★2→1、★3→2、★4→2、★5→2(2026-12-22 オーナー決定、それまでは3)。 */
 export function v11ShareOf(stars: number): number {
-  return [0, 1, 1, 2, 2, 3][stars] ?? Math.ceil(stars / 2);
+  return [0, 1, 1, 2, 2, 2][stars] ?? 2;
 }
 
 export type V11Status = 'active' | 'stopped' | 'out';
