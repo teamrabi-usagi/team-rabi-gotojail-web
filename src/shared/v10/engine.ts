@@ -115,6 +115,8 @@ export type V10Event =
       readonly refillIndex: number | null;
       /** アウトで失った手元の札。 */
       readonly lost: readonly V10Card[];
+      /** アウトを宣言した人(抜く本人には自分の手札が見えないので、抜かれた人が宣言する)。セーフなら null。 */
+      readonly declaredBy: string | null;
     }
   | { readonly kind: 'stop'; readonly seq: number; readonly playerId: string; readonly reason: V10StopReason }
   | {
@@ -124,6 +126,8 @@ export type V10Event =
       /** パスなら null。 */
       readonly guess: readonly number[] | null;
       readonly success: boolean;
+      /** 言い当てのあとにオープンした手札(当たり・外れ・パスのどれでも)。 */
+      readonly hand: readonly V10Card[];
     };
 
 export type V10Phase = 'round_active' | 'round_end' | 'game_end';
@@ -364,7 +368,9 @@ export function drawV10(state: GameStateV10, playerId: string, targetId: string,
     refill,
     refillIndex,
     lost,
+    declaredBy: me.status === 'out' ? targetId : null,
   });
+  // 言い当てのチャンスはアウトの時だけ(セーフならそのまま次の人の手番)。
   if (me.status === 'out') queueChallenge(state, playerId);
   afterAction(state, playerId);
   return { ok: true };
@@ -386,7 +392,7 @@ export function challengeV10(state: GameStateV10, playerId: string, guess: reado
   if (success) p.handcuffed = false;
   p.challengeUsed = true;
   state.challengeQueue.shift();
-  state.events.push({ kind: 'challenge', seq: ++state.eventSeq, playerId, guess: sorted, success });
+  state.events.push({ kind: 'challenge', seq: ++state.eventSeq, playerId, guess: sorted, success, hand: [...p.hand] });
   maybeEndRound(state);
   return { ok: true };
 }

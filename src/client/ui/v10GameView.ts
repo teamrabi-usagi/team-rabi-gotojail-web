@@ -81,6 +81,36 @@ let rerender: (() => void) | null = null;
 export function clearV10Overlay(): void {
   overlay?.remove();
   overlay = null;
+  closeOutPopup();
+}
+
+let outPopup: HTMLElement | null = null;
+let outTimer: ReturnType<typeof setTimeout> | null = null;
+let shownOutKey = '';
+
+function closeOutPopup(): void {
+  outPopup?.remove();
+  outPopup = null;
+  if (outTimer !== null) clearTimeout(outTimer);
+  outTimer = null;
+}
+
+/** アウトが起きたら「○○がアウトを宣言」を大きく出す(数秒で消える。クリックでも消える)。 */
+function syncOutPopup(view: V10View, ctx: V10Context): void {
+  const last = [...view.events].reverse().find((e) => e.kind === 'draw');
+  if (last === undefined || last.kind !== 'draw' || last.result !== 'out') return;
+  const key = `${view.roundNo}:${last.seq}`;
+  if (key === shownOutKey) return;
+  shownOutKey = key;
+  closeOutPopup();
+  outPopup = el('div', 'v9-spring-popup');
+  outPopup.appendChild(el('div', 'v9-spring-title', `📣 ${who(view, ctx, last.declaredBy ?? last.targetId)}が「アウト!」を宣言`));
+  outPopup.appendChild(
+    el('div', 'v9-spring-line', `${who(view, ctx, last.drawerId)}が抜いた ${last.card.number} は、${who(view, ctx, last.drawerId)}の${last.clashWith === 'kept' ? '手元' : '手札'}にもある`),
+  );
+  outPopup.addEventListener('click', closeOutPopup);
+  document.body.appendChild(outPopup);
+  outTimer = setTimeout(closeOutPopup, 3500);
 }
 
 function statusText(p: V10PlayerView): string {
@@ -96,7 +126,7 @@ function eventText(view: V10View, ctx: V10Context, e: V10EventView): string {
       const result =
         e.result === 'safe'
           ? 'セーフ'
-          : `アウト!(${e.clashWith === 'kept' ? '手元' : '手札'}に同じ数字${e.lost.length > 0 ? `。手元 ${e.lost.map((c) => c.number).join('・')} を失った` : ''})`;
+          : `📣 ${who(view, ctx, e.declaredBy ?? e.targetId)}が「アウト!」を宣言(${who(view, ctx, e.drawerId)}の${e.clashWith === 'kept' ? '手元' : '手札'}に同じ数字${e.lost.length > 0 ? `。手元 ${e.lost.map((c) => c.number).join('・')} を失った` : ''})`;
       const refill =
         e.refillIndex === null
           ? ''
@@ -111,8 +141,8 @@ function eventText(view: V10View, ctx: V10Context, e: V10EventView): string {
           : `山札が尽きたので ${who(view, ctx, e.playerId)}は止まった`;
     case 'challenge':
       return e.guess === null
-        ? `${who(view, ctx, e.playerId)}は言い当てをパスした`
-        : `${who(view, ctx, e.playerId)}の言い当て「${e.guess.join('・')}」→ ${e.success ? '🔓 当たり! 手錠が外れた' : '外れ'}`;
+        ? `${who(view, ctx, e.playerId)}は言い当てをパスした → 手札をオープン: ${e.hand.map((c) => c.number).join('・')}`
+        : `${who(view, ctx, e.playerId)}の言い当て「${e.guess.join('・')}」→ ${e.success ? '🔓 当たり! 手錠が外れた' : '外れ'} → 手札をオープン: ${e.hand.map((c) => c.number).join('・')}`;
   }
 }
 
@@ -259,7 +289,9 @@ function challengePanel(view: V10View, callbacks: V10Callbacks): HTMLElement {
     guess = [];
   }
   const panel = el('div', 'panel v10-challenge');
-  panel.appendChild(el('div', 'v9-section-title', '🔗 言い当てのチャンス(1回だけ・外れても罰なし)'));
+  const mine = [...view.events].reverse().find((e) => (e.kind === 'stop' && e.playerId === view.viewerPlayerId) || (e.kind === 'draw' && e.drawerId === view.viewerPlayerId && e.result === 'out'));
+  const reason = mine?.kind === 'draw' ? 'アウトしたので' : '止めたので';
+  panel.appendChild(el('div', 'v9-section-title', `🔗 ${reason}、言い当てのチャンス(1回だけ・外れても罰なし。答えたら手札をオープン)`));
   panel.appendChild(el('div', 'lobby-note', '自分の手札3枚の数字を選んでください(同じ数字を2回選んでもOK)。当たれば手錠が外れ、ゲーム終了時に★合計が2倍。'));
   const sorted = [...guess].sort((a, b) => a - b);
   const slots = el('div', 'v10-card-row');
@@ -451,6 +483,7 @@ export function renderV10GameView(container: HTMLElement, view: V10View, ctx: V1
     }
     seat.appendChild(hand);
     if (p.hand === null) seat.appendChild(el('div', 'v10-small', 'あなたの手札(見えない。左が一番小さい)'));
+    else if (isMe && view.phase === 'round_active') seat.appendChild(el('div', 'v10-small', 'あなたの手札(言い当てのあとオープン)'));
     const kept = el('div', 'v10-card-row v10-kept');
     kept.appendChild(el('span', 'v10-small', '手元:'));
     for (const c of p.kept) kept.appendChild(cardEl(c));
@@ -487,5 +520,6 @@ export function renderV10GameView(container: HTMLElement, view: V10View, ctx: V1
   root.appendChild(scores);
 
   container.appendChild(root);
+  syncOutPopup(view, ctx);
   syncOverlay(view, ctx, callbacks);
 }

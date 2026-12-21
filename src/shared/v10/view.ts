@@ -85,7 +85,8 @@ export function toV10View(state: GameStateV10, viewerPlayerId: string): V10View 
         playerId: id,
         status: p.status,
         handCount: p.hand.length,
-        hand: hideOwn && id === viewerPlayerId ? null : p.hand,
+        // 本人の手札は、止めた/アウトして言い当て(またはパス)が済んだらオープンする。
+        hand: hideOwn && id === viewerPlayerId && (p.status === 'active' || state.challengeQueue.includes(id)) ? null : p.hand,
         kept: p.kept,
         handcuffed: p.handcuffed,
         roundYears: p.status === 'out' ? 0 : p.kept.reduce((s, c) => s + c.stars, 0),

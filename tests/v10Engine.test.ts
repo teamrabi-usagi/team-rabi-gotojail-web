@@ -278,3 +278,56 @@ describe('ver10 CPU', () => {
     }
   });
 });
+
+describe('ver10 turn flow and when the handcuff chance comes (owner feedback 12/21)', () => {
+  it('a safe draw ends the turn (1 card per turn) and never offers the chance', () => {
+    const state = createGameStateV10(['a', 'b', 'c'], seededRng(30));
+    setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 15] }, [6, 6, 6, 6, 6, 6]);
+    expect(drawV10(state, 'a', 'b', 0).ok).toBe(true); // 2 はセーフ
+    expect(v10ChallengerId(state)).toBeNull();
+    expect(state.challengeQueue).toEqual([]);
+    expect(v10TurnPlayerId(state)).toBe('b');
+    expect(drawV10(state, 'a', 'c', 0)).toMatchObject({ ok: false, code: 'NOT_YOUR_TURN' }); // 2枚目は引けない
+    expect(drawV10(state, 'b', 'c', 2).ok).toBe(true); // 15 セーフ
+    expect(drawV10(state, 'c', 'a', 2).ok).toBe(true); // 12 セーフ
+    expect(v10TurnPlayerId(state)).toBe('a');
+    expect(state.events.some((e) => e.kind === 'challenge')).toBe(false);
+    expect(state.challengeQueue).toEqual([]);
+  });
+
+  it('offers the chance once on stop and once on out; the out is declared by the player drawn from', () => {
+    const state = createGameStateV10(['a', 'b', 'c', 'd'], seededRng(31));
+    setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 15], d: [3, 7, 13] }, [6, 6, 6, 6, 6, 6]);
+    stopV10(state, 'a');
+    expect(state.challengeQueue).toEqual(['a']);
+    challengeV10(state, 'a', null);
+    expect(drawV10(state, 'b', 'd', 1).ok).toBe(true); // 7: b の手札にはない → セーフ
+    expect(state.challengeQueue).toEqual([]);
+    state.players.c!.hand = [card(4), card(13), card(15)];
+    expect(drawV10(state, 'c', 'd', 2).ok).toBe(true); // 13 は c の手札にある → アウト
+    const out = [...state.events].reverse().find((e) => e.kind === 'draw')!;
+    expect(out).toMatchObject({ result: 'out', declaredBy: 'd' });
+    expect(state.challengeQueue).toEqual(['c']);
+    expect(challengeV10(state, 'c', [4, 13, 15]).ok).toBe(true);
+    expect(challengeV10(state, 'c', [4, 13, 15])).toMatchObject({ ok: false, code: 'NO_CHALLENGE' }); // 1回だけ
+    expect(state.events.filter((e) => e.kind === 'challenge')).toHaveLength(2);
+  });
+
+  it('opens the own hand to the player after the guess (hit, miss or pass), not before', () => {
+    const state = createGameStateV10(['a', 'b', 'c'], seededRng(32));
+    setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 15] });
+    const ownHand = (id: string) => toV10View(state, id).players.find((p) => p.playerId === id)!.hand;
+    expect(ownHand('a')).toBeNull();
+    stopV10(state, 'a');
+    expect(ownHand('a')).toBeNull(); // 答える前は見えない
+    challengeV10(state, 'a', [1, 2, 3]); // 外れ
+    expect(ownHand('a')!.map((c) => c.number)).toEqual([1, 7, 12]);
+    const ev = [...state.events].reverse().find((e) => e.kind === 'challenge')!;
+    expect(ev.kind === 'challenge' && ev.hand.map((c) => c.number)).toEqual([1, 7, 12]);
+    expect(ownHand('b')).toBeNull(); // まだ残っている人は見えないまま
+    stopV10(state, 'b'); // c は残り1人で自動で止まる
+    challengeV10(state, 'b', null); // パスでもオープン
+    expect(ownHand('b')!.map((c) => c.number)).toEqual([2, 9, 14]);
+    expect(ownHand('c')).toBeNull();
+  });
+});
