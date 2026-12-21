@@ -32,6 +32,7 @@ import { isV7PlayMode } from '../../shared/v7/engine.js';
 import { toV9View } from '../../shared/v9/view.js';
 import { isV9PlayMode } from '../../shared/v9/engine.js';
 import { toV10View } from '../../shared/v10/view.js';
+import { toV11View } from '../../shared/v11/view.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -90,6 +91,10 @@ export function registerSocketHandlers(
     if (v10Game !== null && !gameManager.hydrateV10Game(code, v10Game)) {
       room.status = 'lobby';
     }
+    const v11Game = snapshot.v11Game ?? null;
+    if (v11Game !== null && !gameManager.hydrateV11Game(code, v11Game)) {
+      room.status = 'lobby';
+    }
     store.hydrateRoom(room);
   }
 
@@ -106,6 +111,7 @@ export function registerSocketHandlers(
           gameManager.getV7Game(room.code) ?? null,
           gameManager.getV9Game(room.code) ?? null,
           gameManager.getV10Game(room.code) ?? null,
+          gameManager.getV11Game(room.code) ?? null,
         ),
       );
       return true;
@@ -242,6 +248,18 @@ export function registerSocketHandlers(
       void onV7((room, id) => {
         const guess = payload?.guess;
         return gameManager.challengeV10(room, id, Array.isArray(guess) ? guess.map(Number) : null);
+      })(),
+    );
+    // ver11: 同じ作法。
+    socket.on('v11:draw', () => void onV7((room, id) => gameManager.drawV11(room, id))());
+    socket.on('v11:place', (payload) =>
+      void onV7((room, id) => gameManager.placeV11(room, id, typeof payload?.toId === 'string' ? payload.toId : null))(),
+    );
+    socket.on('v11:stop', () => void onV7((room, id) => gameManager.stopV11(room, id))());
+    socket.on('v11:challenge', (payload) =>
+      void onV7((room, id) => {
+        const guess = payload?.guess;
+        return gameManager.challengeV11(room, id, Array.isArray(guess) ? guess.map(Number) : null);
       })(),
     );
 
@@ -608,6 +626,16 @@ export function broadcastGameStateRaw(io: AppServer, store: RoomStore, gameManag
  */
 export function broadcastHandsView(io: AppServer, store: RoomStore, gameManager: GameManager, room: Room): void {
   if (store.getRoom(room.code) === undefined) {
+    return;
+  }
+
+  const v11 = gameManager.getV11Game(room.code);
+  if (v11 !== undefined) {
+    for (const player of room.players) {
+      if (player.socketId !== null) {
+        io.to(player.socketId).emit('v11:view', toV11View(v11, player.id));
+      }
+    }
     return;
   }
 

@@ -88,17 +88,22 @@ const V9_NOTE =
 const V10_NOTE =
   '2〜6人。手札3枚は自分だけ見えない(他の人には見える。いつも昇順)。手番に「止める」か、残っている誰かの手札から1枚「抜く」。自分の手札か手元と同じ数字ならアウト(手元を全部失う)、セーフなら手元に置いて★が点。抜いた人が山札から補充する。アウトした時に手札3枚の数字を言い、2つ以上合えば手錠が外れて★合計2倍。3回戦の合計で勝負。';
 
+const V11_NOTE =
+  '2〜6人。手札3枚は自分だけ見えない(他の人には見える。回戦のあいだ固定)。手番に「止める」か「山札から1枚引く」。引いた札は、自分の手元に置く(★がまるごと点。自分の手札か手元と同じ数字ならアウトで、その回の★を全部失う)か、まだ残っている人に渡して山分け(相手と自分が山分けの★をもらう。相手の手札・手元と同じ数字は渡せない)。アウトした時に手札3枚の数字を言い、2つ以上合えば手錠が外れて★合計2倍。3回戦の合計で勝負。';
+
 const RULES_LABELS: Readonly<Record<RulesVersion, string>> = {
   6: 'ver6(ボムとチャンス)',
   7: 'ver7(インカの黄金風)',
   9: 'ver9(数字かぶりと罠)',
   10: 'ver10(公開ババ抜き)',
+  11: 'ver11(置くか渡して山分け)',
 };
 
 const RULES_NOTES: Readonly<Record<RulesVersion, string>> = {
   6: '刑期トークンを受け取らないように、ボムを避けてセーフをめくる。4ラウンドで刑期が一番少ない人の勝ち。',
   9: V9_NOTE,
   10: V10_NOTE,
+  11: V11_NOTE,
   7: '刑期40年から。手札のどこからでもめくって減刑を積み、アウトを合計3つめくったら0(2アウトは1枚で2つ)。看守をめくると看守イベント(見回り・差し入れ・抜き打ち検査・居眠り・厳戒態勢・恩赦のうわさ)が起きる。ラウンドの後は出目カード(OKの目)を手番順に山札から引いて(1枚刑期1年、ゲーム終了時に払う)、12面ダイスで手錠外し。手錠を外して刑期が一番少ない人の勝ち。',
 };
 
@@ -181,7 +186,7 @@ export function renderWaitingRoom(
   countLabel.textContent = `${room.players.length} / ${room.maxPlayers}人 (最低${room.minPlayers}人)`;
   panel.appendChild(countLabel);
 
-  if (room.players.length > 0 && room.players.length < OFFICIAL_MIN_PLAYERS && room.rulesVersion !== 10) {
+  if (room.players.length > 0 && room.players.length < OFFICIAL_MIN_PLAYERS && room.rulesVersion !== 10 && room.rulesVersion !== 11) {
     const note = document.createElement('div');
     note.className = 'lobby-note';
     note.textContent =

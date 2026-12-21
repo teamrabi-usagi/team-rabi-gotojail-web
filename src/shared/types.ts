@@ -51,7 +51,7 @@ export type RoomStatus = 'lobby' | 'playing' | 'finished';
 
 /** 遊ぶルールの版。ロビーでホストが選ぶ。 */
 /** 遊べるルールの版の一覧。増やすときはここに足すだけで、新しい部屋の既定(一番大きい番号)とロビーのボタンが追従する。 */
-export const RULES_VERSIONS = [6, 7, 9, 10] as const;
+export const RULES_VERSIONS = [6, 7, 9, 10, 11] as const;
 
 export type RulesVersion = (typeof RULES_VERSIONS)[number];
 
@@ -102,6 +102,7 @@ import type { V7PlayMode } from './v7/engine.js';
 import type { V9View } from './v9/view.js';
 import type { V9PlayMode } from './v9/engine.js';
 import type { V10View } from './v10/view.js';
+import type { V11View } from './v11/view.js';
 
 export interface ChatMessage {
   readonly id: string;
@@ -160,6 +161,14 @@ export interface ClientToServerEvents {
   'v10:stop': () => void;
   /** ver10: アウトした直後の言い当て(手札3枚の数字。2つ以上合えば手錠が外れる)。guess=null はパス。 */
   'v10:challenge': (payload: { guess: number[] | null }) => void;
+  /** ver11: 自分の手番に山札から1枚引く。 */
+  'v11:draw': () => void;
+  /** ver11: 引いた札を置く。toId=null は自分の手元、それ以外はその人に渡して山分け。 */
+  'v11:place': (payload: { toId: string | null }) => void;
+  /** ver11: 自分の手番に止める。 */
+  'v11:stop': () => void;
+  /** ver11: アウトした直後の言い当て。guess=null はパス。 */
+  'v11:challenge': (payload: { guess: number[] | null }) => void;
 }
 
 export interface GuardEventTriggeredPayload {
@@ -206,4 +215,6 @@ export interface ServerToClientEvents {
   'v9:view': (payload: V9View) => void;
   /** ver10: 本人のsocketへの個別emit限定(本人の手札と、本人の手札へ入った補充札を隠したビュー)。 */
   'v10:view': (payload: V10View) => void;
+  /** ver11: 本人のsocketへの個別emit限定(本人の手札を隠したビュー)。 */
+  'v11:view': (payload: V11View) => void;
 }
