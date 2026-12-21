@@ -9,7 +9,8 @@
  *   抜く: 残っている他人の手札から1枚。自分の手札か手元に同じ数字があればアウト(手元を全部失う)、なければ手元に置く(★が点)。
  *   どちらでも、抜いた人が山札から1枚引いて、抜かれた人の手札の昇順の位置に入れる。
  * - 残り1人になったら自動で止まる。山札が尽きたら残っている人は全員止まる。
- * - 止めた時・アウトした時、手錠が付いている人は手札3枚の数字を1回だけ言い当てられる(パス可・外れても罰なし)。当たれば手錠が外れる(ずっと)。
+ * - アウトした時だけ、手錠が付いている人は手札3枚の数字を1回だけ言い当てられる(パス可・外れても罰なし)。3つのうち2つ以上合えば手錠が外れる(ずっと)。
+ *   (2026-12-22 オーナー決定。それまでは止めた時にもチャンスがあり、3つとも当てる必要があった)
  * - ゲーム終了時、手錠が外れている人は3回戦の★合計が2倍。一番多い人が勝ち(同点は同時優勝)。
  */
 
@@ -24,6 +25,23 @@ export const V10_MIN_PLAYERS = 2;
 export const V10_MAX_PLAYERS = 6;
 export const V10_MIN_NUMBER = 1;
 export const V10_MAX_NUMBER = 15;
+/** 手錠が外れるのに必要な当たりの数(3枚のうち)。 */
+export const V10_GUESS_MATCHES_TO_UNCUFF = 2;
+
+/** 言い当てた数字のうち手札と合った数(重複する数字は個数で数える)。 */
+export function v10GuessMatches(hand: readonly number[], guess: readonly number[]): number {
+  const left = [...hand];
+  let hits = 0;
+  for (const n of guess) {
+    const i = left.indexOf(n);
+    if (i >= 0) {
+      left.splice(i, 1);
+      hits++;
+    }
+  }
+  return hits;
+}
+
 /** 手錠を外した人の倍率。 */
 export const V10_UNCUFFED_MULTIPLIER = 2;
 
@@ -91,7 +109,7 @@ export interface V10PlayerState {
   kept: V10Card[];
   status: V10Status;
   handcuffed: boolean;
-  /** この回戦で言い当てのチャンスをもう使ったか(止めた/アウトしたときの1回だけ)。 */
+  /** この回戦で言い当てのチャンスをもう使ったか(アウトしたときの1回だけ)。 */
   challengeUsed: boolean;
   roundScores: number[];
   total: number;
@@ -125,6 +143,8 @@ export type V10Event =
       readonly playerId: string;
       /** パスなら null。 */
       readonly guess: readonly number[] | null;
+      /** 手札と合った数(重複は個数で数える)。 */
+      readonly matches: number;
       readonly success: boolean;
       /** 言い当てのあとにオープンした手札(当たり・外れ・パスのどれでも)。 */
       readonly hand: readonly V10Card[];
@@ -278,7 +298,7 @@ function markStopped(state: GameStateV10, playerId: string, reason: V10StopReaso
   const p = state.players[playerId]!;
   p.status = 'stopped';
   state.events.push({ kind: 'stop', seq: ++state.eventSeq, playerId, reason });
-  queueChallenge(state, playerId);
+  // 手錠チャレンジはアウトの人だけ(2026-12-22 オーナー決定)。止めた人にはチャンスなし。
 }
 
 function queueChallenge(state: GameStateV10, playerId: string): void {
@@ -388,11 +408,12 @@ export function challengeV10(state: GameStateV10, playerId: string, guess: reado
     }
     sorted = [...guess].sort((a, b) => a - b);
   }
-  const success = sorted !== null && sorted.every((n, i) => p.hand[i]!.number === n);
+  const matches = sorted === null ? 0 : v10GuessMatches(p.hand.map((c) => c.number), sorted);
+  const success = matches >= V10_GUESS_MATCHES_TO_UNCUFF;
   if (success) p.handcuffed = false;
   p.challengeUsed = true;
   state.challengeQueue.shift();
-  state.events.push({ kind: 'challenge', seq: ++state.eventSeq, playerId, guess: sorted, success, hand: [...p.hand] });
+  state.events.push({ kind: 'challenge', seq: ++state.eventSeq, playerId, guess: sorted, matches, success, hand: [...p.hand] });
   maybeEndRound(state);
   return { ok: true };
 }

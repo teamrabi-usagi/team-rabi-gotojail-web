@@ -158,7 +158,7 @@ export interface ClientToServerEvents {
   'v10:draw': (payload: { targetId: string; index: number }) => void;
   /** ver10: 自分の手番に止める。 */
   'v10:stop': () => void;
-  /** ver10: 止めた/アウトした直後の言い当て(手札3枚の数字)。guess=null はパス。 */
+  /** ver10: アウトした直後の言い当て(手札3枚の数字。2つ以上合えば手錠が外れる)。guess=null はパス。 */
   'v10:challenge': (payload: { guess: number[] | null }) => void;
 }
 

@@ -12,6 +12,7 @@ import {
   V10_TOTAL_ROUNDS,
   v10ChallengerId,
   v10GroupOf,
+  v10GuessMatches,
   v10TurnPlayerId,
   type GameStateV10,
   type V10Card,
@@ -65,10 +66,7 @@ describe('ver10 setup', () => {
     expect(v10TurnPlayerId(state)).toBe('a');
     // 全員止めて次の回戦へ: 2回戦は b から。
     stopV10(state, 'a');
-    challengeV10(state, 'a', null);
-    stopV10(state, 'b'); // 残り1人の c は自動で止まる
-    challengeV10(state, 'b', null);
-    challengeV10(state, 'c', null);
+    stopV10(state, 'b'); // 残り1人の c は自動で止まる(止めた人に言い当てのチャンスはない)
     expect(state.phase).toBe('round_end');
     advanceFromRoundEndV10(state, seededRng(2));
     expect(state.roundNo).toBe(2);
@@ -132,7 +130,6 @@ describe('ver10 turns', () => {
     expect(drawV10(state, 'b', 'a', 0)).toMatchObject({ ok: false, code: 'NOT_YOUR_TURN' });
     expect(drawV10(state, 'a', 'a', 0)).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
     stopV10(state, 'a');
-    challengeV10(state, 'a', null);
     expect(drawV10(state, 'b', 'a', 0)).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
     expect(drawV10(state, 'b', 'c', 3)).toMatchObject({ ok: false, code: 'INVALID_CARD' });
   });
@@ -151,31 +148,47 @@ describe('ver10 turns', () => {
     const s2 = createGameStateV10(['a', 'b', 'c'], seededRng(8));
     setup(s2, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 15] });
     stopV10(s2, 'a');
-    challengeV10(s2, 'a', null);
     stopV10(s2, 'b');
     const stops = s2.events.filter((e) => e.kind === 'stop');
     expect(stops.at(-1)).toMatchObject({ playerId: 'c', reason: 'lastOne' });
-    expect(s2.challengeQueue).toEqual(['b', 'c']);
+    expect(s2.challengeQueue).toEqual([]);
+    expect(s2.phase).toBe('round_end');
   });
 });
 
-describe('ver10 handcuff challenge', () => {
-  it('a correct guess (any order) removes the handcuff for good; a wrong guess has no penalty', () => {
-    const state = createGameStateV10(['a', 'b'], seededRng(9));
-    setup(state, { a: [3, 9, 14], b: [2, 9, 15] });
-    stopV10(state, 'a'); // b は残り1人で自動で止まる
-    expect(challengeV10(state, 'b', [3, 9, 14])).toMatchObject({ ok: false, code: 'NO_CHALLENGE' });
+describe('ver10 handcuff challenge (out only, 2 of 3 is enough; owner 12/22)', () => {
+  /** a が c の左端の札を抜いてアウト(a の手札に同じ数字)になる形を作る。 */
+  function outA(state: GameStateV10, aHand: number[]): void {
+    setup(state, { a: aHand, b: [2, 9, 14], c: [aHand[0]!, 11, 15] }, [6, 6, 6, 6, 6, 6]);
+    expect(drawV10(state, 'a', 'c', 0).ok).toBe(true);
+    expect(state.players.a!.status).toBe('out');
+  }
+
+  it('counts matches by multiset', () => {
+    expect(v10GuessMatches([3, 9, 14], [14, 3, 9])).toBe(3);
+    expect(v10GuessMatches([3, 9, 14], [3, 9, 1])).toBe(2);
+    expect(v10GuessMatches([3, 3, 14], [3, 5, 6])).toBe(1);
+    expect(v10GuessMatches([3, 3, 14], [3, 3, 6])).toBe(2);
+    expect(v10GuessMatches([3, 9, 14], [3, 3, 3])).toBe(1);
+  });
+
+  it('2 or more right removes the handcuff for good; 1 right has no penalty; stopping gives no chance', () => {
+    const state = createGameStateV10(['a', 'b', 'c'], seededRng(9));
+    outA(state, [3, 9, 14]);
+    expect(v10ChallengerId(state)).toBe('a');
     expect(challengeV10(state, 'a', [14, 3])).toMatchObject({ ok: false, code: 'INVALID_GUESS' });
-    expect(challengeV10(state, 'a', [14, 3, 9]).ok).toBe(true);
+    expect(challengeV10(state, 'a', [3, 9, 1]).ok).toBe(true);
     expect(state.players.a!.handcuffed).toBe(false);
-    expect(challengeV10(state, 'b', [2, 9, 14]).ok).toBe(true);
-    expect(state.players.b!.handcuffed).toBe(true);
+    const ev = [...state.events].reverse().find((e) => e.kind === 'challenge')!;
+    expect(ev).toMatchObject({ matches: 2, success: true });
+    stopV10(state, 'b'); // c は残り1人で自動で止まる。止めた人にはチャンスなし
+    expect(state.challengeQueue).toEqual([]);
     expect(state.phase).toBe('round_end');
-    // 次の回戦では外れた人にはチャンスが来ない。
-    markRoundResultReadV10(state, 'a');
-    advanceFromRoundEndV10(state, seededRng(10));
-    stopV10(state, 'b');
-    expect(state.challengeQueue).toEqual(['b']);
+
+    const s2 = createGameStateV10(['a', 'b', 'c'], seededRng(10));
+    outA(s2, [3, 9, 14]);
+    expect(challengeV10(s2, 'a', [3, 4, 5]).ok).toBe(true);
+    expect(s2.players.a!.handcuffed).toBe(true);
   });
 
   it('doubles the total of uncuffed players at game end', () => {
@@ -185,11 +198,8 @@ describe('ver10 handcuff challenge', () => {
       const second = first === 'a' ? 'b' : 'a';
       setup(state, { [first]: [1, 2, 4], [second]: [9, 13, 14] }, [6, 6, 6, 6]);
       drawV10(state, first, second, 2); // 14 ★4 を抜く
-      stopV10(state, second); // 手番は second へ。second が止めると first は残り1人で自動で止まる
-      while (v10ChallengerId(state) !== null) {
-        const id = v10ChallengerId(state)!;
-        challengeV10(state, id, id === 'b' && r === 1 ? state.players.b!.hand.map((c) => c.number) : null);
-      }
+      stopV10(state, second); // first は残り1人で自動で止まる
+      if (r === 1) state.players.b!.handcuffed = false;
       advanceFromRoundEndV10(state, seededRng(20 + r));
     }
     expect(state.phase).toBe('game_end');
@@ -198,6 +208,19 @@ describe('ver10 handcuff challenge', () => {
     expect(state.players.b!.total).toBe(4);
     expect(state.winnerIds).toEqual(['a', 'b']);
     expect(markReadyForNextGameV10(state, 'a').ok).toBe(true);
+  });
+
+  it('opens the own hand to the player after the guess (hit, miss or pass), not before', () => {
+    const state = createGameStateV10(['a', 'b', 'c'], seededRng(32));
+    const ownHand = (id: string) => toV10View(state, id).players.find((p) => p.playerId === id)!.hand;
+    expect(ownHand('a')).toBeNull();
+    outA(state, [1, 7, 12]);
+    expect(ownHand('a')).toBeNull(); // 答える前は見えない
+    challengeV10(state, 'a', null); // パスでもオープン
+    expect(ownHand('a')!.map((c) => c.number)).toEqual([1, 7, 12]);
+    const ev = [...state.events].reverse().find((e) => e.kind === 'challenge')!;
+    expect(ev.kind === 'challenge' && ev.hand.map((c) => c.number)).toEqual([1, 7, 12]);
+    expect(ownHand('b')).toBeNull(); // まだ残っている人は見えないまま
   });
 });
 
@@ -295,12 +318,11 @@ describe('ver10 turn flow and when the handcuff chance comes (owner feedback 12/
     expect(state.challengeQueue).toEqual([]);
   });
 
-  it('offers the chance once on stop and once on out; the out is declared by the player drawn from', () => {
+  it('offers the chance only on out (once), not on stop; the out is declared by the player drawn from', () => {
     const state = createGameStateV10(['a', 'b', 'c', 'd'], seededRng(31));
     setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 15], d: [3, 7, 13] }, [6, 6, 6, 6, 6, 6]);
     stopV10(state, 'a');
-    expect(state.challengeQueue).toEqual(['a']);
-    challengeV10(state, 'a', null);
+    expect(state.challengeQueue).toEqual([]);
     expect(drawV10(state, 'b', 'd', 1).ok).toBe(true); // 7: b の手札にはない → セーフ
     expect(state.challengeQueue).toEqual([]);
     state.players.c!.hand = [card(4), card(13), card(15)];
@@ -310,24 +332,6 @@ describe('ver10 turn flow and when the handcuff chance comes (owner feedback 12/
     expect(state.challengeQueue).toEqual(['c']);
     expect(challengeV10(state, 'c', [4, 13, 15]).ok).toBe(true);
     expect(challengeV10(state, 'c', [4, 13, 15])).toMatchObject({ ok: false, code: 'NO_CHALLENGE' }); // 1回だけ
-    expect(state.events.filter((e) => e.kind === 'challenge')).toHaveLength(2);
-  });
-
-  it('opens the own hand to the player after the guess (hit, miss or pass), not before', () => {
-    const state = createGameStateV10(['a', 'b', 'c'], seededRng(32));
-    setup(state, { a: [1, 7, 12], b: [2, 9, 14], c: [4, 11, 15] });
-    const ownHand = (id: string) => toV10View(state, id).players.find((p) => p.playerId === id)!.hand;
-    expect(ownHand('a')).toBeNull();
-    stopV10(state, 'a');
-    expect(ownHand('a')).toBeNull(); // 答える前は見えない
-    challengeV10(state, 'a', [1, 2, 3]); // 外れ
-    expect(ownHand('a')!.map((c) => c.number)).toEqual([1, 7, 12]);
-    const ev = [...state.events].reverse().find((e) => e.kind === 'challenge')!;
-    expect(ev.kind === 'challenge' && ev.hand.map((c) => c.number)).toEqual([1, 7, 12]);
-    expect(ownHand('b')).toBeNull(); // まだ残っている人は見えないまま
-    stopV10(state, 'b'); // c は残り1人で自動で止まる
-    challengeV10(state, 'b', null); // パスでもオープン
-    expect(ownHand('b')!.map((c) => c.number)).toEqual([2, 9, 14]);
-    expect(ownHand('c')).toBeNull();
+    expect(state.events.filter((e) => e.kind === 'challenge')).toHaveLength(1);
   });
 });

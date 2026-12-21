@@ -2,7 +2,7 @@
  * ver10(公開ババ抜き)のゲーム画面。サーバーから届く本人視点のビュー(`v10:view`)だけで描く。
  * - 席: 状態(残っている/止めた/アウト)・手錠・この回戦の★・手札(本人は裏3枚。位置だけ)・手元。
  *   自分の手番には、残っている他人の手札の札を押して「抜く」、または「止める」。
- * - 言い当て: 止めた/アウトした直後、手錠が付いていれば 1〜15 から3つ選んで言い当てる(パス可)。
+ * - 言い当て: アウトした直後、手錠が付いていれば 1〜15 から3つ選んで言い当てる(パス可。2つ以上合えば手錠が外れる)。
  * - ログ: 抜いた位置・数字・補充が入った位置(本人の手札に入った補充札は「?」)。
  * - カード内訳の早見表(数字ごとの★・全枚数・見えている枚数)、減刑の表、話す(定型文。嘘もOK)。
  * - round_end: 回戦の結果のオーバーレイと「読んだ」。game_end: 順位と「次のゲームへ」。
@@ -142,7 +142,7 @@ function eventText(view: V10View, ctx: V10Context, e: V10EventView): string {
     case 'challenge':
       return e.guess === null
         ? `${who(view, ctx, e.playerId)}は言い当てをパスした → 手札をオープン: ${e.hand.map((c) => c.number).join('・')}`
-        : `${who(view, ctx, e.playerId)}の言い当て「${e.guess.join('・')}」→ ${e.success ? '🔓 当たり! 手錠が外れた' : '外れ'} → 手札をオープン: ${e.hand.map((c) => c.number).join('・')}`;
+        : `${who(view, ctx, e.playerId)}の言い当て「${e.guess.join('・')}」→ ${e.matches}つ当たり${e.success ? ' 🔓 手錠が外れた' : '(2つ以上で外れる)'} → 手札をオープン: ${e.hand.map((c) => c.number).join('・')}`;
   }
 }
 
@@ -306,9 +306,9 @@ function challengePanel(view: V10View, callbacks: V10Callbacks): HTMLElement {
   }
   const panel = el('div', 'panel v10-challenge');
   const mine = [...view.events].reverse().find((e) => (e.kind === 'stop' && e.playerId === view.viewerPlayerId) || (e.kind === 'draw' && e.drawerId === view.viewerPlayerId && e.result === 'out'));
-  const reason = mine?.kind === 'draw' ? 'アウトしたので' : '止めたので';
+  const reason = mine?.kind === 'stop' ? '止めたので' : 'アウトしたので';
   panel.appendChild(el('div', 'v9-section-title', `🔗 ${reason}、言い当てのチャンス(1回だけ・外れても罰なし。答えたら手札をオープン)`));
-  panel.appendChild(el('div', 'lobby-note', '自分の手札3枚の数字を選んでください(同じ数字を2回選んでもOK)。当たれば手錠が外れ、ゲーム終了時に★合計が2倍。'));
+  panel.appendChild(el('div', 'lobby-note', '自分の手札3枚の数字を選んでください(同じ数字を2回選んでもOK)。3つのうち2つ以上合えば手錠が外れ、ゲーム終了時に★合計が2倍。'));
   const sorted = [...guess].sort((a, b) => a - b);
   const slots = el('div', 'v10-card-row');
   for (let i = 0; i < 3; i++) {
