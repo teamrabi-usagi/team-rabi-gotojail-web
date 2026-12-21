@@ -185,6 +185,22 @@ function referenceTable(view: V10View): HTMLElement {
   return wrap;
 }
 
+/** カード枚数の内訳(いつも出す小さな帯)。狭い画面では折り返す。 */
+function compositionStrip(view: V10View): HTMLElement {
+  const strip = el('div', 'v10-comp');
+  for (const g of V10_GROUPS) {
+    const chip = el('div', `v10-comp-chip v10-g${g.group}`);
+    chip.appendChild(el('b', '', `グループ${g.group}`));
+    chip.appendChild(el('span', 'v10-comp-range', `${g.from}〜${g.to}`));
+    chip.appendChild(el('span', '', `各${g.copies}枚 ${stars(g.stars)}`));
+    chip.appendChild(el('span', 'v10-comp-bonus', `上乗せ${stars(g.stars + 1)}: ${g.bonusNumbers.join('・')}`));
+    strip.appendChild(chip);
+  }
+  const total = V10_GROUPS.reduce((s, g) => s + (g.to - g.from + 1) * g.copies, 0);
+  strip.appendChild(el('div', 'v10-comp-note', `合計${total}枚。各回戦のはじめに${view.burnedCount}枚を見ずに除外。`));
+  return strip;
+}
+
 function scoreTable(view: V10View, ctx: V10Context): HTMLElement {
   const table = el('table', 'v9-score-table');
   const head = el('tr');
@@ -410,6 +426,7 @@ export function renderV10GameView(container: HTMLElement, view: V10View, ctx: V1
   });
   header.appendChild(refBtn);
   root.appendChild(header);
+  root.appendChild(compositionStrip(view));
   if (showReference) {
     const ref = el('div', 'panel');
     ref.appendChild(referenceTable(view));

@@ -50,10 +50,16 @@ export type NeighborDirection = 'left' | 'right';
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
 
 /** 遊ぶルールの版。ロビーでホストが選ぶ。 */
-export type RulesVersion = 6 | 7 | 9 | 10;
+/** 遊べるルールの版の一覧。増やすときはここに足すだけで、新しい部屋の既定(一番大きい番号)とロビーのボタンが追従する。 */
+export const RULES_VERSIONS = [6, 7, 9, 10] as const;
+
+export type RulesVersion = (typeof RULES_VERSIONS)[number];
+
+/** 新しい部屋の既定: いつも一番大きい版。 */
+export const LATEST_RULES_VERSION: RulesVersion = RULES_VERSIONS.reduce<RulesVersion>((a, b) => (b > a ? b : a), RULES_VERSIONS[0]);
 
 export function isRulesVersion(value: unknown): value is RulesVersion {
-  return value === 6 || value === 7 || value === 9 || value === 10;
+  return (RULES_VERSIONS as readonly unknown[]).includes(value);
 }
 
 /** 全員へ配ってよいプレイヤー情報。reconnectToken は絶対に含めない。 */

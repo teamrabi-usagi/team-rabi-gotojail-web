@@ -2,7 +2,7 @@
  * ロビー画面の描画(接続・ルーム作成/参加/退出)。Phase 1の範囲。
  */
 
-import { OFFICIAL_MIN_PLAYERS, type PublicRoomState, type RulesVersion } from '../../shared/types.js';
+import { OFFICIAL_MIN_PLAYERS, RULES_VERSIONS, type PublicRoomState, type RulesVersion } from '../../shared/types.js';
 import type { V7PlayMode } from '../../shared/v7/engine.js';
 import { CPU_LEVELS, CPU_LEVEL_LABELS, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 
@@ -205,7 +205,8 @@ export function renderWaitingRoom(
   if (self?.isHost === true) {
     const row = document.createElement('div');
     row.className = 'chat-count-row';
-    for (const version of [9, 10, 7, 6] as const) {
+    // 新しい版から並べる(既定は一番新しい版)。
+    for (const version of [...RULES_VERSIONS].sort((a, b) => b - a)) {
       const btn = document.createElement('button');
       btn.className = `chat-chip${room.rulesVersion === version ? ' chat-chip--active' : ''}`;
       btn.textContent = RULES_LABELS[version];

@@ -19,7 +19,7 @@ describe('server: a ver9 game with 1 human + 2 CPUs over sockets', () => {
     cleanup = null;
   });
 
-  it('is the default rules; plays to the result screen and saves the ver9 game', async () => {
+  it('can be chosen in the lobby; plays to the result screen and saves the ver9 game', async () => {
     const store = new RoomStore();
     const gameManager = new GameManager(seededRng(9));
     const repository = new MemoryRoomRepository();
@@ -59,7 +59,7 @@ describe('server: a ver9 game with 1 human + 2 CPUs over sockets', () => {
       client.once('room:joined', (p) => {
         me = p.self.playerId;
         code = p.room.code;
-        expect(p.room.rulesVersion).toBe(9);
+        expect(p.room.rulesVersion).toBe(10); // 新しい部屋の既定は一番新しい版
         resolve();
       }),
     );
@@ -67,9 +67,10 @@ describe('server: a ver9 game with 1 human + 2 CPUs over sockets', () => {
     await joined;
     const ready = new Promise<void>((resolve) => {
       client.on('room:state', (r) => {
-        if (r.players.length === 3) resolve();
+        if (r.players.length === 3 && r.rulesVersion === 9) resolve();
       });
     });
+    client.emit('room:setRules', { version: 9 });
     client.emit('room:addCpu', { level: 'hard' });
     client.emit('room:addCpu', { level: 'normal' });
     await ready;
@@ -90,6 +91,7 @@ describe('server: a ver9 game with 1 human + 2 CPUs over sockets', () => {
     expect(created.ok).toBe(true);
     if (!created.ok) return;
     const room = created.value.room;
+    room.rulesVersion = 9;
     store.addCpu(room, created.value.player.id, 'easy');
     const r = gameManager.startGame(room, created.value.player.id);
     expect(r.ok).toBe(false);

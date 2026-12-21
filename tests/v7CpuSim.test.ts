@@ -16,7 +16,7 @@ import {
 import { createV7CpuMemory, decideV7CpuAction, type V7CpuAction, type V7CpuMemory } from '../src/shared/v7/cpu.js';
 import { toV7View } from '../src/shared/v7/view.js';
 import type { CpuLevel } from '../src/shared/cpu/cpuPlayer.js';
-import type { Rng } from '../src/shared/types.js';
+import { LATEST_RULES_VERSION, type Rng } from '../src/shared/types.js';
 import { RoomStore } from '../src/server/rooms/roomStore.js';
 import { GameManager } from '../src/server/game/gameManager.js';
 import { seededRng } from './rng.js';
@@ -117,8 +117,9 @@ describe('ver7 through the GameManager', () => {
     const { room, player: host } = created.value;
     store.addCpu(room, host.id, 'normal');
     store.addCpu(room, host.id, 'hard');
-    // 新しい部屋の既定は ver9。
-    expect(store.toPublicRoomState(room).rulesVersion).toBe(9);
+    // 新しい部屋の既定は一番新しい版。
+    expect(store.toPublicRoomState(room).rulesVersion).toBe(LATEST_RULES_VERSION);
+    expect(LATEST_RULES_VERSION).toBe(10);
     expect(store.toPublicRoomState(room).v7Mode).toBe('turn');
     expect(store.setRulesVersion(room, host.id, 6).ok).toBe(true);
     expect(store.setRulesVersion(room, host.id, 7).ok).toBe(true);

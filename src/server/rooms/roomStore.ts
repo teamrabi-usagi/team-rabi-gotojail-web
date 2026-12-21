@@ -12,7 +12,7 @@
  */
 
 import { randomUUID, randomBytes } from 'node:crypto';
-import type { PublicRoomState, RoomStatus, RulesVersion } from '../../shared/types.js';
+import { LATEST_RULES_VERSION, type PublicRoomState, type RoomStatus, type RulesVersion } from '../../shared/types.js';
 import { V7_DEFAULT_PLAY_MODE, type V7PlayMode } from '../../shared/v7/engine.js';
 import { CPU_LEVEL_LABELS, type CpuLevel } from '../../shared/cpu/cpuPlayer.js';
 import { hashReconnectToken } from './reconnectToken.js';
@@ -112,7 +112,7 @@ export class RoomStore {
     }
 
     const { player, rawToken } = this.createPlayer(name.value, true);
-    const room: Room = { code, status: 'lobby', players: [player], emptySince: null, rulesVersion: 9, v7Mode: V7_DEFAULT_PLAY_MODE };
+    const room: Room = { code, status: 'lobby', players: [player], emptySince: null, rulesVersion: LATEST_RULES_VERSION, v7Mode: V7_DEFAULT_PLAY_MODE };
     this.rooms.set(code, room);
 
     return { ok: true, value: { room, player, rawReconnectToken: rawToken } };

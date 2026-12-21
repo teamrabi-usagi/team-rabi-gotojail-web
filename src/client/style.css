@@ -1418,3 +1418,41 @@ tr.v10-ref-g4 td:first-child { border-left: 6px solid #9a6fd6; }
 .v10-result-row {
   margin-bottom: 6px;
 }
+.v10-comp {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.v10-comp-chip {
+  color: #1d1a16;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 1.05rem;
+  line-height: 1.35;
+  border: 2px solid rgba(0, 0, 0, 0.2);
+}
+.v10-comp-chip b {
+  display: block;
+  font-size: 0.85rem;
+}
+.v10-comp-range {
+  display: block;
+  font-size: 1.5rem;
+  font-weight: bold;
+}
+.v10-comp-bonus {
+  display: block;
+  font-size: 0.95rem;
+  font-weight: bold;
+}
+.v10-comp-note {
+  grid-column: 1 / -1;
+  font-size: 0.95rem;
+  color: #e8d9c0;
+}
+@media (max-width: 640px) {
+  .v10-comp { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .v10-comp-chip { font-size: 0.95rem; padding: 6px 8px; }
+  .v10-comp-range { font-size: 1.3rem; }
+}
