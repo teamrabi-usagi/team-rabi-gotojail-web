@@ -154,7 +154,8 @@ export function decideV11CpuAction(ctx: V11CpuContext): V11CpuAction | null {
     case 'easy':
       return rng() < 0.08 + 0.03 * me.roundYears ? { type: 'stop' } : { type: 'draw' };
     case 'normal':
-      return me.roundYears >= (othersActive ? 10 : 5) ? { type: 'stop' } : { type: 'draw' };
+      // 3回戦は★が2倍なので、今の★も2倍として見積もる(失うものが大きいので早めに止める)。
+      return me.roundYears * view.roundMultiplier >= (othersActive ? 10 : 5) ? { type: 'stop' } : { type: 'draw' };
     case 'hard':
       return v11NextDrawValue(view, me) > 0 ? { type: 'draw' } : { type: 'stop' };
   }

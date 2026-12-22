@@ -1534,3 +1534,10 @@ tr.v10-ref-g4 td:first-child { border-left: 6px solid #9a6fd6; }
   text-decoration-thickness: 0.12em;
   text-underline-offset: 0.12em;
 }
+.v11-double-banner {
+  border: 2px solid var(--color-danger);
+  color: #ffb4a6;
+  font-weight: bold;
+  font-size: 1.1rem;
+  text-align: center;
+}

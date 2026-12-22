@@ -8,6 +8,7 @@ import {
   v11ChallengerId,
   v11FinalScore,
   v11GiveTargets,
+  v11RoundMultiplier,
   v11RoundYears,
   v11TurnPlayerId,
   type GameStateV11,
@@ -41,6 +42,8 @@ export interface V11View {
   readonly playerOrder: readonly string[];
   readonly phase: V11Phase;
   readonly roundNo: number;
+  /** この回戦の★の倍率(3回戦だけ2)。 */
+  readonly roundMultiplier: number;
   readonly deckCount: number;
   readonly burnedCount: number;
   readonly turnPlayerId: string | null;
@@ -66,6 +69,7 @@ export function toV11View(state: GameStateV11, viewerPlayerId: string): V11View 
     playerOrder: state.playerOrder,
     phase: state.phase,
     roundNo: state.roundNo,
+    roundMultiplier: v11RoundMultiplier(state.roundNo),
     deckCount: state.deck.length,
     burnedCount: state.burned.length,
     turnPlayerId: v11TurnPlayerId(state),

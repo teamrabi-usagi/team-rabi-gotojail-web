@@ -11,7 +11,8 @@
  *   - 捨てる: ★なし、全員に見える捨て札へ。いつでも選べる(2026-12-22 オーナー決定)。
  * - 止めた人は★が確定。残り1人になっても続けてよい。山札が尽きたら残っている人は全員確定。
  * - アウトした人だけ、手錠が付いていれば手札3枚の数字を言える。2つ以上合えば手錠が外れる(ずっと)。外れても罰なし。答えたら手札をオープン。
- * - ゲーム終了時、手錠が外れている人は3回戦の★合計に +★5(固定。2026-12-22 オーナー決定、それまでは×2)。一番多い人が勝ち(同点は同時優勝)。
+ * - 3回戦だけ、その回戦の★を2倍にする(1・2回戦は1倍)。合計＝1回戦＋2回戦＋3回戦×2。
+ * - ゲーム終了時、手錠が外れている人は合計に +★5(固定。倍にしない。2026-12-22 オーナー決定、それまでは×2)。一番多い人が勝ち(同点は同時優勝)。
  */
 
 import type { Rng } from '../types.js';
@@ -30,8 +31,15 @@ export const V11_RULES_VERSION = 11;
 export const V11_TOTAL_ROUNDS = 3;
 export const V11_MIN_PLAYERS = 2;
 export const V11_MAX_PLAYERS = 6;
-/** 手錠が外れている人のゲーム終了時のボーナス(3回戦の★合計に足す)。 */
+/** 手錠が外れている人のゲーム終了時のボーナス(合計に足す。倍にしない)。 */
 export const V11_UNCUFFED_BONUS = 5;
+/** 最終の回戦(3回戦)の★の倍率。 */
+export const V11_FINAL_ROUND_MULTIPLIER = 2;
+
+/** その回戦の★の倍率(3回戦だけ2倍)。 */
+export function v11RoundMultiplier(roundNo: number): number {
+  return roundNo === V11_TOTAL_ROUNDS ? V11_FINAL_ROUND_MULTIPLIER : 1;
+}
 
 export type V11Card = V10Card;
 
@@ -98,7 +106,11 @@ export interface V11RoundSummaryRow {
   readonly status: V11Status;
   readonly kept: readonly V11KeptCard[];
   readonly tokens: number;
+  /** その回戦の★(素点)。 */
   readonly years: number;
+  /** 倍率(3回戦は2)と、倍率をかけた★(合計に足す値)。 */
+  readonly multiplier: number;
+  readonly weightedYears: number;
   readonly total: number;
   readonly hand: readonly V11Card[];
   readonly handcuffed: boolean;
@@ -378,9 +390,12 @@ function endRound(state: GameStateV11): void {
   const rows: V11RoundSummaryRow[] = state.playerOrder.map((id) => {
     const p = state.players[id]!;
     const years = v11RoundYears(p);
+    const multiplier = v11RoundMultiplier(state.roundNo);
+    const weightedYears = years * multiplier;
+    // roundScores は素点、total は倍率をかけた合計。
     p.roundScores.push(years);
-    p.total += years;
-    return { playerId: id, status: p.status, kept: p.kept, tokens: p.tokens, years, total: p.total, hand: p.hand, handcuffed: p.handcuffed };
+    p.total += weightedYears;
+    return { playerId: id, status: p.status, kept: p.kept, tokens: p.tokens, years, multiplier, weightedYears, total: p.total, hand: p.hand, handcuffed: p.handcuffed };
   });
   state.lastRoundSummary = { roundNo: state.roundNo, players: rows, burned: state.burned };
   state.phase = 'round_end';

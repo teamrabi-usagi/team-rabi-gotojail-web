@@ -9,7 +9,7 @@
  */
 
 import { V10_GROUPS, V10_MAX_NUMBER, V10_MIN_NUMBER, v10CopiesOf, v10GroupOf } from '../../shared/v10/engine.js';
-import { V11_TOTAL_ROUNDS, V11_UNCUFFED_BONUS, v11KeptValue, v11ShareOf, type V11Card, type V11Event, type V11KeptCard } from '../../shared/v11/engine.js';
+import { V11_TOTAL_ROUNDS, V11_UNCUFFED_BONUS, v11RoundMultiplier, v11KeptValue, v11ShareOf, type V11Card, type V11Event, type V11KeptCard } from '../../shared/v11/engine.js';
 import type { V11PlayerView, V11View } from '../../shared/v11/view.js';
 import { buildReadyPanel } from './readyPanel.js';
 
@@ -169,7 +169,10 @@ function scoreTable(view: V11View, ctx: V11Context): HTMLElement {
   const table = el('table', 'v9-score-table');
   const head = el('tr');
   head.appendChild(el('th', '', ''));
-  for (let r = 1; r <= V11_TOTAL_ROUNDS; r++) head.appendChild(el('th', '', `${r}回戦`));
+  for (let r = 1; r <= V11_TOTAL_ROUNDS; r++) {
+    const m = v11RoundMultiplier(r);
+    head.appendChild(el('th', '', m === 1 ? `${r}回戦` : `${r}回戦(★×${m})`));
+  }
   for (const h of ['合計', '手錠', '得点']) head.appendChild(el('th', '', h));
   table.appendChild(head);
   for (const p of view.players) {
@@ -177,8 +180,10 @@ function scoreTable(view: V11View, ctx: V11Context): HTMLElement {
     row.appendChild(el('td', '', who(view, ctx, p.playerId)));
     for (let r = 1; r <= V11_TOTAL_ROUNDS; r++) {
       const done = p.roundScores[r - 1];
-      const live = view.phase === 'round_active' && r === view.roundNo ? `(${p.roundYears})` : '';
-      row.appendChild(el('td', '', done !== undefined ? `★${done}` : live));
+      const m = v11RoundMultiplier(r);
+      const fmt = (n: number): string => (m === 1 ? `★${n}` : `★${n}×${m}=${n * m}`);
+      const live = view.phase === 'round_active' && r === view.roundNo ? `(${fmt(p.roundYears)})` : '';
+      row.appendChild(el('td', '', done !== undefined ? fmt(done) : live));
     }
     row.appendChild(el('td', '', `★${p.total}`));
     row.appendChild(el('td', '', p.handcuffed ? '🔗' : `🔓+★${V11_UNCUFFED_BONUS}`));
@@ -221,13 +226,14 @@ function syncOverlay(view: V11View, ctx: V11Context, callbacks: V11Callbacks): v
   modal.innerHTML = '';
   const summary = view.lastRoundSummary;
   if (view.phase === 'round_end' && summary !== null) {
-    modal.appendChild(el('h2', '', `第${summary.roundNo}回戦の結果`));
+    const m = v11RoundMultiplier(summary.roundNo);
+    modal.appendChild(el('h2', '', `第${summary.roundNo}回戦の結果${m === 1 ? '' : `(この回戦は★×${m})`}`));
     for (const row of summary.players) {
       const line = el('div', 'v10-result-row');
       const head =
         row.status === 'out'
           ? `${who(view, ctx, row.playerId)}: 💥アウト → ★0`
-          : `${who(view, ctx, row.playerId)}: ${breakdown(row.kept, row.tokens)} → ★${row.years}`;
+          : `${who(view, ctx, row.playerId)}: ${breakdown(row.kept, row.tokens)} → ★${row.years}${row.multiplier === 1 ? '' : ` ×${row.multiplier} = ★${row.weightedYears}`}`;
       line.appendChild(el('div', '', `${head}(合計 ★${row.total})${row.handcuffed ? '' : ' 🔓'}`));
       const hand = el('div', 'v10-card-row');
       hand.appendChild(el('span', 'v10-small', '手札:'));
@@ -441,6 +447,9 @@ export function renderV11GameView(container: HTMLElement, view: V11View, ctx: V1
     header.appendChild(el('div', myTurn || view.challengerId === view.viewerPlayerId ? 'v10-your-turn' : '', status));
   }
   root.appendChild(header);
+  if (view.roundMultiplier !== 1 && view.phase === 'round_active') {
+    root.appendChild(el('div', 'panel v11-double-banner', `🔥 最終回戦: この回戦は★×${view.roundMultiplier}(手錠の+★${V11_UNCUFFED_BONUS}は倍にならない)`));
+  }
   root.appendChild(compositionStrip(view));
 
   if (view.challengerId === view.viewerPlayerId) root.appendChild(challengePanel(view, callbacks));
@@ -457,7 +466,7 @@ export function renderV11GameView(container: HTMLElement, view: V11View, ctx: V1
     seat.appendChild(name);
     seat.appendChild(el('div', 'v9-seat-line', `${statusText(p)} ・ ${p.handcuffed ? '🔗手錠' : `🔓手錠が外れた(+★${V11_UNCUFFED_BONUS})`} ・ 合計 ★${p.total}`));
     seat.appendChild(
-      el('div', 'v11-estimate', p.status === 'out' ? 'この回の★見込み: 0(アウト)' : `この回の★見込み: ★${p.roundYears}(${breakdown(p.kept, p.tokens)})`),
+      el('div', 'v11-estimate', p.status === 'out' ? 'この回の★見込み: 0(アウト)' : `この回の★見込み: ★${p.roundYears}${view.roundMultiplier === 1 ? '' : ` ×${view.roundMultiplier} = ★${p.roundYears * view.roundMultiplier}`}(${breakdown(p.kept, p.tokens)})`),
     );
     const hand = el('div', 'v10-card-row');
     hand.appendChild(el('span', 'v10-small', '手札:'));

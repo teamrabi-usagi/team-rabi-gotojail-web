@@ -11,6 +11,7 @@ import {
   V11_TOTAL_ROUNDS,
   v11ChallengerId,
   v11FinalScore,
+  v11RoundMultiplier,
   v11GiveTargets,
   v11RoundYears,
   v11ShareOf,
@@ -157,11 +158,37 @@ describe('ver11 turns', () => {
       advanceFromRoundEndV11(state, seededRng(10 + r));
     }
     expect(state.phase).toBe('game_end');
-    expect(state.players.a!.total).toBe(8);
+    // a は 1回戦★4 + 3回戦★4×2、b は 2回戦★4 + 手錠の+★5。
+    expect(state.players.a!.roundScores).toEqual([4, 0, 4]); // 素点
+    expect(state.players.a!.total).toBe(12);
     expect(state.players.b!.total).toBe(4);
-    expect(v11FinalScore(state.players.a!)).toBe(8);
+    expect(v11FinalScore(state.players.a!)).toBe(12);
     expect(v11FinalScore(state.players.b!)).toBe(9); // 4 + 5
-    expect(state.winnerIds).toEqual(['b']);
+    expect(state.winnerIds).toEqual(['a']);
+  });
+
+  it('doubles only the 3rd round; the +★5 for uncuffed players is not doubled', () => {
+    expect([1, 2, 3].map(v11RoundMultiplier)).toEqual([1, 1, 2]);
+    const state = createGameStateV11(['a', 'b'], seededRng(6));
+    for (let r = 1; r <= V11_TOTAL_ROUNDS; r++) {
+      const first = r % 2 === 1 ? 'a' : 'b';
+      expect(toV11View(state, 'b').roundMultiplier).toBe(r === 3 ? 2 : 1);
+      setup(state, { a: [1, 2, 4], b: [1, 2, 4] }, [3, 13]);
+      drawV11(state, first);
+      placeV11(state, first, null); // 13 ★3
+      stopV11(state, first === 'a' ? 'b' : 'a');
+      stopV11(state, first);
+      if (r === 3) {
+        state.players.a!.handcuffed = false;
+        const row = state.lastRoundSummary!.players.find((p) => p.playerId === 'a')!;
+        expect(row).toMatchObject({ years: 3, multiplier: 2, weightedYears: 6 });
+      }
+      advanceFromRoundEndV11(state, seededRng(20 + r));
+    }
+    // a: 1回戦3 + 3回戦3×2 = 9、手錠が外れて +5 → 14(+5 は倍にならない)。b: 2回戦3。
+    expect(state.players.a!.total).toBe(9);
+    expect(v11FinalScore(state.players.a!)).toBe(14);
+    expect(v11FinalScore(state.players.b!)).toBe(3);
   });
 });
 
