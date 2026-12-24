@@ -1541,3 +1541,63 @@ tr.v10-ref-g4 td:first-child { border-left: 6px solid #9a6fd6; }
   font-size: 1.1rem;
   text-align: center;
 }
+
+/* ---- ver12(3つの山札) ---- */
+.v12-d-light { background: #cfe0f7; color: #1d1a16; }
+.v12-d-normal { background: #f8d9b4; color: #1d1a16; }
+.v12-d-heavy { background: #e2d3f3; color: #1d1a16; }
+.v12-decks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.v12-deck-chip {
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 1rem;
+  line-height: 1.35;
+  border: 2px solid rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+}
+.v12-deck-left { font-weight: bold; font-size: 1.1rem; }
+.v12-decks .v10-comp-note { grid-column: 1 / -1; }
+@media (max-width: 640px) {
+  .v12-decks { grid-template-columns: 1fr; }
+}
+.v12-deck-btn { border: 2px solid rgba(0, 0, 0, 0.3); }
+.v12-card {
+  position: relative;
+  width: 52px;
+  height: 74px;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid rgba(0, 0, 0, 0.2);
+  user-select: none;
+  color: #1d1a16;
+}
+.v12-card--mid { width: 66px; height: 94px; }
+.v12-card--big { width: 104px; height: 148px; }
+.v12-card--back { background-image: repeating-linear-gradient(45deg, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.18) 6px, transparent 6px, transparent 12px); }
+.v12-card--received { transform: rotate(90deg); margin: 0 12px; }
+.v12-card--guard { background: #3a2a1d; color: #e0a94a; }
+.v12-card-num { font-size: 1.5rem; font-weight: bold; line-height: 1; }
+.v12-card--mid .v12-card-num { font-size: 1.9rem; }
+.v12-card--big .v12-card-num { font-size: 3rem; }
+.v12-card-stars { font-size: 0.65rem; font-weight: bold; text-align: center; }
+.v12-card--big .v12-card-stars { font-size: 1rem; }
+.v12-card-guard { font-size: 1.6rem; }
+.v12-guard { border: 2px solid var(--color-accent); }
+.v12-danger { color: var(--color-danger); }
+.v12-cuff { font-weight: bold; }
+.v12-cuff--off {
+  color: #1d1a16;
+  background: #f6d365;
+  border-radius: 6px;
+  padding: 2px 6px;
+  display: inline-block;
+}

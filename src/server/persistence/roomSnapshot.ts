@@ -15,6 +15,7 @@ import { isV7PlayMode, V7_DEFAULT_PLAY_MODE, type GameStateV7, type V7PlayMode }
 import type { GameStateV9 } from '../../shared/v9/engine.js';
 import type { GameStateV10 } from '../../shared/v10/engine.js';
 import type { GameStateV11 } from '../../shared/v11/engine.js';
+import type { GameStateV12 } from '../../shared/v12/engine.js';
 import type { Room, RoomPlayer } from '../rooms/roomStore.js';
 
 export interface PersistedRoomPlayer {
@@ -50,6 +51,8 @@ export interface RoomSnapshot {
   readonly v10Game?: GameStateV10 | null;
   /** ver11のゲーム(ver11を入れる前のsnapshotには無い)。 */
   readonly v11Game?: GameStateV11 | null;
+  /** ver12のゲーム(ver12を入れる前のsnapshotには無い)。 */
+  readonly v12Game?: GameStateV12 | null;
   /** このsnapshotを保存した時刻(epoch ms)。TTL判定に使う。 */
   readonly updatedAt: number;
 }
@@ -63,6 +66,7 @@ export function buildRoomSnapshot(
   v9Game: GameStateV9 | null = null,
   v10Game: GameStateV10 | null = null,
   v11Game: GameStateV11 | null = null,
+  v12Game: GameStateV12 | null = null,
 ): RoomSnapshot {
   return {
     room: {
@@ -78,6 +82,7 @@ export function buildRoomSnapshot(
     v9Game,
     v10Game,
     v11Game,
+    v12Game,
     updatedAt: now,
   };
 }

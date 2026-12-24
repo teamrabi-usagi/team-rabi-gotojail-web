@@ -33,6 +33,8 @@ import { toV9View } from '../../shared/v9/view.js';
 import { isV9PlayMode } from '../../shared/v9/engine.js';
 import { toV10View } from '../../shared/v10/view.js';
 import { toV11View } from '../../shared/v11/view.js';
+import { toV12View } from '../../shared/v12/view.js';
+import { isV12DeckId } from '../../shared/v12/engine.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -91,6 +93,10 @@ export function registerSocketHandlers(
     if (v10Game !== null && !gameManager.hydrateV10Game(code, v10Game)) {
       room.status = 'lobby';
     }
+    const v12Game = snapshot.v12Game ?? null;
+    if (v12Game !== null && !gameManager.hydrateV12Game(code, v12Game)) {
+      room.status = 'lobby';
+    }
     const v11Game = snapshot.v11Game ?? null;
     if (v11Game !== null && !gameManager.hydrateV11Game(code, v11Game)) {
       room.status = 'lobby';
@@ -112,6 +118,7 @@ export function registerSocketHandlers(
           gameManager.getV9Game(room.code) ?? null,
           gameManager.getV10Game(room.code) ?? null,
           gameManager.getV11Game(room.code) ?? null,
+          gameManager.getV12Game(room.code) ?? null,
         ),
       );
       return true;
@@ -251,6 +258,29 @@ export function registerSocketHandlers(
       })(),
     );
     // ver11: 同じ作法。
+    // ver12: 同じ作法。
+    const badDeck = { ok: false as const, code: 'INVALID_DECK', message: '山を選んでください' };
+    const guessOf = (g: unknown): number[] | null => (Array.isArray(g) ? g.map(Number) : null);
+    socket.on('v12:secret', (payload) =>
+      void onV7((room, id) => (isV12DeckId(payload?.deck) ? gameManager.pickSecretV12(room, id, payload.deck) : badDeck))(),
+    );
+    socket.on('v12:draw', (payload) =>
+      void onV7((room, id) => (isV12DeckId(payload?.deck) ? gameManager.drawV12(room, id, payload.deck) : badDeck))(),
+    );
+    socket.on('v12:place', (payload) =>
+      void onV7((room, id) => gameManager.placeV12(room, id, typeof payload?.toId === 'string' ? payload.toId : null))(),
+    );
+    socket.on('v12:discard', () => void onV7((room, id) => gameManager.discardV12(room, id))());
+    socket.on('v12:stop', () => void onV7((room, id) => gameManager.stopV12(room, id))());
+    socket.on('v12:challenge', (payload) => void onV7((room, id) => gameManager.challengeV12(room, id, guessOf(payload?.guess)))());
+    socket.on('v12:guardAdd', (payload) =>
+      void onV7((room, id) => gameManager.guardAddV12(room, id, isV12DeckId(payload?.deck) ? payload.deck : null))(),
+    );
+    socket.on('v12:guardKeep', (payload) => void onV7((room, id) => gameManager.guardKeepV12(room, id, payload?.keep === true))());
+    socket.on('v12:guardSwap', (payload) =>
+      void onV7((room, id) => gameManager.guardSwapV12(room, id, isV12DeckId(payload?.deck) ? payload.deck : null))(),
+    );
+    socket.on('v12:guardEscape', (payload) => void onV7((room, id) => gameManager.guardEscapeV12(room, id, guessOf(payload?.guess)))());
     socket.on('v11:draw', () => void onV7((room, id) => gameManager.drawV11(room, id))());
     socket.on('v11:place', (payload) =>
       void onV7((room, id) => gameManager.placeV11(room, id, typeof payload?.toId === 'string' ? payload.toId : null))(),
@@ -627,6 +657,16 @@ export function broadcastGameStateRaw(io: AppServer, store: RoomStore, gameManag
  */
 export function broadcastHandsView(io: AppServer, store: RoomStore, gameManager: GameManager, room: Room): void {
   if (store.getRoom(room.code) === undefined) {
+    return;
+  }
+
+  const v12 = gameManager.getV12Game(room.code);
+  if (v12 !== undefined) {
+    for (const player of room.players) {
+      if (player.socketId !== null) {
+        io.to(player.socketId).emit('v12:view', toV12View(v12, player.id));
+      }
+    }
     return;
   }
 

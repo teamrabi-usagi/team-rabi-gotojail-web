@@ -51,7 +51,7 @@ export type RoomStatus = 'lobby' | 'playing' | 'finished';
 
 /** 遊ぶルールの版。ロビーでホストが選ぶ。 */
 /** 遊べるルールの版の一覧。増やすときはここに足すだけで、新しい部屋の既定(一番大きい番号)とロビーのボタンが追従する。 */
-export const RULES_VERSIONS = [6, 7, 9, 10, 11] as const;
+export const RULES_VERSIONS = [6, 7, 9, 10, 11, 12] as const;
 
 export type RulesVersion = (typeof RULES_VERSIONS)[number];
 
@@ -103,6 +103,8 @@ import type { V9View } from './v9/view.js';
 import type { V9PlayMode } from './v9/engine.js';
 import type { V10View } from './v10/view.js';
 import type { V11View } from './v11/view.js';
+import type { V12View } from './v12/view.js';
+import type { V12DeckId } from './v12/engine.js';
 
 export interface ChatMessage {
   readonly id: string;
@@ -171,6 +173,26 @@ export interface ClientToServerEvents {
   'v11:stop': () => void;
   /** ver11: アウトした直後の言い当て。guess=null はパス。 */
   'v11:challenge': (payload: { guess: number[] | null }) => void;
+  /** ver12: 回戦の準備で、自分だけ知っている札を好きな山から1枚取る。 */
+  'v12:secret': (payload: { deck: V12DeckId }) => void;
+  /** ver12: 自分の手番に好きな山から1枚引く。 */
+  'v12:draw': (payload: { deck: V12DeckId }) => void;
+  /** ver12: 引いた札を置く。toId=null は自分の場、それ以外はその人の場に山分け。 */
+  'v12:place': (payload: { toId: string | null }) => void;
+  /** ver12: 引いた札を捨てる。 */
+  'v12:discard': () => void;
+  /** ver12: 止める。 */
+  'v12:stop': () => void;
+  /** ver12: アウトした直後の言い当て(数字2つ)。guess=null はパス。 */
+  'v12:challenge': (payload: { guess: number[] | null }) => void;
+  /** ver12 看守①罪の上乗せ: 参加する山(null は参加しない)。 */
+  'v12:guardAdd': (payload: { deck: V12DeckId | null }) => void;
+  /** ver12 看守①罪の上乗せ: 引いた札を表にするか(false は捨てる)。 */
+  'v12:guardKeep': (payload: { keep: boolean }) => void;
+  /** ver12 看守②罪の交換: 引く山。 */
+  'v12:guardSwap': (payload: { deck: V12DeckId | null }) => void;
+  /** ver12 看守③脱獄の企て: 数字2つ(null は参加しない)。 */
+  'v12:guardEscape': (payload: { guess: number[] | null }) => void;
 }
 
 export interface GuardEventTriggeredPayload {
@@ -219,4 +241,6 @@ export interface ServerToClientEvents {
   'v10:view': (payload: V10View) => void;
   /** ver11: 本人のsocketへの個別emit限定(本人の手札を隠したビュー)。 */
   'v11:view': (payload: V11View) => void;
+  /** ver12: 本人のsocketへの個別emit限定。 */
+  'v12:view': (payload: V12View) => void;
 }

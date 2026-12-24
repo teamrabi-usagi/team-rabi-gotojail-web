@@ -119,7 +119,7 @@ describe('ver7 through the GameManager', () => {
     store.addCpu(room, host.id, 'hard');
     // 新しい部屋の既定は一番新しい版。
     expect(store.toPublicRoomState(room).rulesVersion).toBe(LATEST_RULES_VERSION);
-    expect(LATEST_RULES_VERSION).toBe(11);
+    expect(LATEST_RULES_VERSION).toBe(12);
     expect(store.toPublicRoomState(room).v7Mode).toBe('turn');
     expect(store.setRulesVersion(room, host.id, 6).ok).toBe(true);
     expect(store.setRulesVersion(room, host.id, 7).ok).toBe(true);

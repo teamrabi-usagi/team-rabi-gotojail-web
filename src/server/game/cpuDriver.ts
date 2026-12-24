@@ -24,6 +24,8 @@ import { decideV10CpuAction, v10CpuActionDelayMs, type V10CpuAction } from '../.
 import { toV10View } from '../../shared/v10/view.js';
 import { decideV11CpuAction, v11CpuActionDelayMs, type V11CpuAction } from '../../shared/v11/cpu.js';
 import { toV11View } from '../../shared/v11/view.js';
+import { decideV12CpuAction, v12CpuActionDelayMs, type V12CpuAction } from '../../shared/v12/cpu.js';
+import { toV12View } from '../../shared/v12/view.js';
 import { broadcastGameStateRaw, broadcastHandsView, emitGameEndedIfNeeded, emitGuardEventResolved } from '../socket/handlers.js';
 
 type AppServer = Server<ClientToServerEvents, ServerToClientEvents>;
@@ -38,6 +40,10 @@ interface CpuSlot {
 
 interface V9CpuSlot {
   plan: { readonly type: V9CpuAction['type']; readonly dueAt: number } | null;
+}
+
+interface V12CpuSlot {
+  plan: { readonly type: V12CpuAction['type']; readonly dueAt: number } | null;
 }
 
 interface V11CpuSlot {
@@ -56,7 +62,7 @@ interface V7CpuSlot {
 export interface CpuDriverOptions {
   readonly tickMs?: number;
   /** 行動までの待ち時間。テストでは0にする(ver7のCPUにも同じ関数を使う)。 */
-  readonly delayMs?: (action: CpuAction | V7CpuAction | V9CpuAction | V10CpuAction | V11CpuAction, rng: Rng) => number;
+  readonly delayMs?: (action: CpuAction | V7CpuAction | V9CpuAction | V10CpuAction | V11CpuAction | V12CpuAction, rng: Rng) => number;
   readonly now?: () => number;
 }
 
@@ -77,6 +83,82 @@ export function startCpuDriver(
   const v9Slots = new Map<string, V9CpuSlot>();
   const v10Slots = new Map<string, V10CpuSlot>();
   const v11Slots = new Map<string, V11CpuSlot>();
+  const v12Slots = new Map<string, V12CpuSlot>();
+
+  /** ver12のCPU1人ぶん: 考え直して、予定時刻が来ていれば実行する。 */
+  const tickV12 = (room: Room, cpu: RoomPlayer): void => {
+    const state = gameManager.getV12Game(room.code);
+    if (state === undefined || cpu.cpuLevel === null || state.players[cpu.id] === undefined) {
+      return;
+    }
+    const key = `${room.code}:${cpu.id}`;
+    let slot = v12Slots.get(key);
+    if (slot === undefined) {
+      slot = { plan: null };
+      v12Slots.set(key, slot);
+    }
+    const action = decideV12CpuAction({ playerId: cpu.id, level: cpu.cpuLevel, view: toV12View(state, cpu.id), rng });
+    if (action === null) {
+      slot.plan = null;
+      return;
+    }
+    if (slot.plan === null || slot.plan.type !== action.type) {
+      const wait = options.delayMs !== undefined ? options.delayMs(action, rng) : v12CpuActionDelayMs(action, rng);
+      slot.plan = { type: action.type, dueAt: now() + wait };
+    }
+    if (now() < slot.plan.dueAt) {
+      return;
+    }
+    slot.plan = null;
+    let ok = false;
+    switch (action.type) {
+      case 'secret':
+        ok = gameManager.pickSecretV12(room, cpu.id, action.deck).ok;
+        break;
+      case 'draw':
+        ok = gameManager.drawV12(room, cpu.id, action.deck).ok;
+        break;
+      case 'place':
+        ok = gameManager.placeV12(room, cpu.id, action.toId).ok;
+        break;
+      case 'discard':
+        ok = gameManager.discardV12(room, cpu.id).ok;
+        break;
+      case 'stop':
+        ok = gameManager.stopV12(room, cpu.id).ok;
+        break;
+      case 'challenge':
+        ok = gameManager.challengeV12(room, cpu.id, action.guess).ok;
+        break;
+      case 'guardAddJoin':
+        ok = gameManager.guardAddV12(room, cpu.id, action.deck).ok;
+        break;
+      case 'guardKeep':
+        ok = gameManager.guardKeepV12(room, cpu.id, action.keep).ok;
+        break;
+      case 'guardSwap':
+        ok = gameManager.guardSwapV12(room, cpu.id, action.deck).ok;
+        break;
+      case 'guardEscape':
+        ok = gameManager.guardEscapeV12(room, cpu.id, action.guess).ok;
+        break;
+      case 'readRoundResult':
+        ok = gameManager.readRoundResult(room, cpu.id).ok;
+        break;
+      case 'readyNextGame':
+        ok = gameManager.readyForNextGame(room, cpu.id).ok;
+        break;
+    }
+    if (!ok) {
+      return;
+    }
+    repository
+      .save(room.code, buildRoomSnapshot(room, null, Date.now(), null, null, null, null, gameManager.getV12Game(room.code) ?? null))
+      .catch((err: unknown) => {
+        console.error(`[persistence] failed to save room ${room.code}:`, err);
+      });
+    broadcastHandsView(io, store, gameManager, room);
+  };
 
   /** ver11のCPU1人ぶん: 考え直して、予定時刻が来ていれば実行する。 */
   const tickV11 = (room: Room, cpu: RoomPlayer): void => {
@@ -335,6 +417,10 @@ export function startCpuDriver(
           continue;
         }
         liveKeys.add(`${code}:${cpu.id}`);
+        if (gameManager.getV12Game(code) !== undefined) {
+          tickV12(room, cpu);
+          continue;
+        }
         if (gameManager.getV11Game(code) !== undefined) {
           tickV11(room, cpu);
           continue;
@@ -384,6 +470,9 @@ export function startCpuDriver(
     }
     for (const key of v11Slots.keys()) {
       if (!liveKeys.has(key)) v11Slots.delete(key);
+    }
+    for (const key of v12Slots.keys()) {
+      if (!liveKeys.has(key)) v12Slots.delete(key);
     }
   };
 

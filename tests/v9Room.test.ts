@@ -59,7 +59,7 @@ describe('server: a ver9 game with 1 human + 2 CPUs over sockets', () => {
       client.once('room:joined', (p) => {
         me = p.self.playerId;
         code = p.room.code;
-        expect(p.room.rulesVersion).toBe(11); // 新しい部屋の既定は一番新しい版
+        expect(p.room.rulesVersion).toBe(12); // 新しい部屋の既定は一番新しい版
         resolve();
       }),
     );

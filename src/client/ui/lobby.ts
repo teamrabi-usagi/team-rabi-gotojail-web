@@ -91,12 +91,16 @@ const V10_NOTE =
 const V11_NOTE =
   '2〜6人。手札3枚は自分だけ見えない(他の人には見える。回戦のあいだ固定)。手番に「止める」か「山札から1枚引く」。引いた札は、自分の手元に置く(★がまるごと点。自分の手札か手元と同じ数字ならアウトで、その回の★を全部失う)か、まだ残っている人に渡して山分け(相手と自分が山分けの★をもらう。相手の手札・手元と同じ数字は渡せない。いつでも捨ててもよい(★なし))。アウトした時に手札3枚の数字を言い、2つ以上合えば手錠が外れてゲーム終了時に★合計+★5。3回戦の合計で勝負(3回戦だけ★×2。手錠の+★5は倍にしない)。';
 
+const V12_NOTE =
+  '3〜6人。山札は3つ(軽い山1〜6各3枚★2・ふつうの山7〜11各4枚★3・重い山12〜15各6枚★4)。各山から1枚ずつの手札3枚は自分だけ見えない。回戦の始めに好きな山から「自分だけ知っている札」を1枚取る。手番に「止める」か「好きな山から1枚引く」。引いた札は、自分の場に置く(山の★。自分の手札か場と同じ数字ならアウト)・他の人の場に山分け(お互い★1。相手の手札か場と同じ数字を渡すと自分が特殊アウト。渡された枚数の差は1枚まで)・捨てる、から選ぶ。各山に看守札(①罪の上乗せ②罪の交換③脱獄の企て)が1枚ずつ。アウトしたら手札の数字を2つ当てれば手錠が外れる(ゲーム終了時★7、倍にしない)。3回戦、3回戦だけ★×2。仮決め: 看守で払う札は場の★が一番低い札、看守のイベント中に出た看守札は捨てて引き直し。';
+
 const RULES_LABELS: Readonly<Record<RulesVersion, string>> = {
   6: 'ver6(ボムとチャンス)',
   7: 'ver7(インカの黄金風)',
   9: 'ver9(数字かぶりと罠)',
   10: 'ver10(公開ババ抜き)',
   11: 'ver11(置くか渡して山分け)',
+  12: 'ver12(3つの山札)',
 };
 
 const RULES_NOTES: Readonly<Record<RulesVersion, string>> = {
@@ -104,6 +108,7 @@ const RULES_NOTES: Readonly<Record<RulesVersion, string>> = {
   9: V9_NOTE,
   10: V10_NOTE,
   11: V11_NOTE,
+  12: V12_NOTE,
   7: '刑期40年から。手札のどこからでもめくって減刑を積み、アウトを合計3つめくったら0(2アウトは1枚で2つ)。看守をめくると看守イベント(見回り・差し入れ・抜き打ち検査・居眠り・厳戒態勢・恩赦のうわさ)が起きる。ラウンドの後は出目カード(OKの目)を手番順に山札から引いて(1枚刑期1年、ゲーム終了時に払う)、12面ダイスで手錠外し。手錠を外して刑期が一番少ない人の勝ち。',
 };
 
@@ -190,8 +195,8 @@ export function renderWaitingRoom(
     const note = document.createElement('div');
     note.className = 'lobby-note';
     note.textContent =
-      room.rulesVersion === 9
-        ? `ver9は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人で遊びます。CPUを足すか、他の人を待ってください。`
+      room.rulesVersion === 9 || room.rulesVersion === 12
+        ? `ver${room.rulesVersion}は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人で遊びます。CPUを足すか、他の人を待ってください。`
         : room.rulesVersion === 7
         ? `正式な人数は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人です。2人でも遊べます(おまけ)。`
         : `正式な人数は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人です。2人で始めると「おまけルール」(看守イベントなし)になります。`;
@@ -261,7 +266,7 @@ export function renderWaitingRoom(
 
     const startButton = document.createElement('button');
     startButton.textContent = 'ゲームを開始する';
-    startButton.disabled = room.players.length < (room.rulesVersion === 9 ? OFFICIAL_MIN_PLAYERS : room.minPlayers);
+    startButton.disabled = room.players.length < (room.rulesVersion === 9 || room.rulesVersion === 12 ? OFFICIAL_MIN_PLAYERS : room.minPlayers);
     startButton.addEventListener('click', () => {
       callbacks.onStart();
     });
