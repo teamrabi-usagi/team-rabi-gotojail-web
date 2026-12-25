@@ -199,7 +199,8 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
     const state = started(['a', 'b', 'c']);
     setup(state, HANDS, { light: [guardCard('light')], normal: [guardCard('normal')], heavy: [guardCard('heavy')] }, ['escape', 'swap', 'add']);
     const kinds: V12GuardKind[] = [];
-    for (const [id, deck] of [['a', 'light'], ['b', 'normal'], ['c', 'heavy']] as const) {
+    // 看守札を引いても手番は終わらないので、a が続けて3枚引く。
+    for (const [id, deck] of [['a', 'light'], ['a', 'normal'], ['a', 'heavy']] as const) {
       expect(drawV12(state, id, deck).ok).toBe(true);
       if (state.guard !== null) {
         kinds.push(state.guard.kind);
@@ -238,7 +239,7 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
     expect(state.players.d!.field).toEqual([]); // アウト中なので場には置かない
     expect(v12RoundYears(state.players.d!)).toBe(1);
     expect(state.lastGuard!.results.map((r) => r.outcome)).toEqual(['safe', 'pass', 'outBonus']);
-    expect(v12TurnPlayerId(state)).toBe('b'); // 引いた人の手番はイベントで終わる
+    expect(v12TurnPlayerId(state)).toBe('a'); // 看守札を引いても手番は終わらない(イベントのあと引いた人が続ける)
   });
 
   it('① add: no keep/discard choice — cards are drawn and opened together once everyone has chosen; a clash is an out', () => {
@@ -346,6 +347,44 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
   });
 });
 
+describe('ver12 guard events keep the drawer turn', () => {
+  it('after the event the drawer continues (draw again or stop); if the drawer went out in the event, the turn passes', () => {
+    const state = started(['a', 'b', 'c']);
+    setup(state, HANDS, { light: [card(5), guardCard('light')], heavy: [card(15), card(12)] }, ['add', 'add']);
+    drawV12(state, 'a', 'light'); // 看守 → ①
+    guardAddJoinV12(state, 'a', null);
+    guardAddJoinV12(state, 'b', null);
+    guardAddJoinV12(state, 'c', null);
+    expect(v12TurnPlayerId(state)).toBe('a');
+    expect(drawV12(state, 'a', 'light').ok).toBe(true); // 続けて引ける(5)
+    expect(placeV12(state, 'a', null).ok).toBe(true);
+    expect(v12TurnPlayerId(state)).toBe('b');
+
+    const s2 = started(['a', 'b', 'c']);
+    setup(s2, HANDS, { light: [card(5), guardCard('light')], heavy: [card(15), card(12)] }, ['add']);
+    drawV12(s2, 'a', 'light'); // 看守 → ①
+    guardAddJoinV12(s2, 'a', 'heavy'); // 12 は a の手札 → アウト(みのがし札は使い済み)
+    guardAddJoinV12(s2, 'b', null);
+    guardAddJoinV12(s2, 'c', null);
+    expect(s2.players.a!.status).toBe('out');
+    challengeV12(s2, 'a', null);
+    expect(v12TurnPlayerId(s2)).toBe('b'); // アウトしたので手番は次の人へ
+  });
+
+  it('with the みのがし札 used in the event, the drawer keeps the turn (that deck is blocked)', () => {
+    const state = started(['a', 'b', 'c']);
+    setup(state, HANDS, { light: [card(5), guardCard('light')], heavy: [card(15), card(12)] }, ['add'], true);
+    drawV12(state, 'a', 'light');
+    guardAddJoinV12(state, 'a', 'heavy'); // 12 は a の手札
+    guardAddJoinV12(state, 'b', null);
+    guardAddJoinV12(state, 'c', null);
+    decidePardonV12(state, 'a', true);
+    expect(v12TurnPlayerId(state)).toBe('a');
+    expect(drawV12(state, 'a', 'heavy')).toMatchObject({ ok: false, code: 'BLOCKED_DECK' });
+    expect(drawV12(state, 'a', 'light').ok).toBe(true);
+  });
+});
+
 describe('ver12 guard events: you choose which field card to discard', () => {
   it('② swap / ③ escape each discard the field card the player picks (upright or sideways); an unknown card is refused', () => {
     const swap = started(['a', 'b', 'c']);
@@ -426,7 +465,7 @@ describe('ver12 みのがし札 (1 per player, once per game, any player count)'
     expect(state.players.a!.blockedDeck).toBe('heavy');
     expect(state.lastGuard!.results[0]).toMatchObject({ playerId: 'a', outcome: 'pardoned' });
     expect(state.phase).toBe('round_active');
-    expect(v12TurnPlayerId(state)).toBe('b');
+    expect(v12TurnPlayerId(state)).toBe('a'); // みのがし札を使ったので、引いた人の手番が続く
   });
 
   it('it is once per game; the blocked deck resets each round; unused gives +★5 at the end (not doubled)', () => {

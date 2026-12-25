@@ -14,7 +14,8 @@
  *       Web版はルール層で渡せないようにしている)
  *   渡せる相手がいなければ、自分の場に置くしかない。
  * - スタートプレイヤー: その回戦で最初にアウトした人が次の回戦のスタート。アウトした人がいなければ順番に交代(仮決め)。
- * - 看守のイベントで、引いた人の手番は終わる(止めた人は参加しない)。
+ * - 看守札を引いても、引いた人の手番は終わらない。イベントを全員で処理したあと、引いた人がそのまま手番を続ける(もう一度引くか止める)。
+ *   引いた人がイベントでアウトになったら手番もそこで終わり。みのがし札を使ったときは手番を続けてよい(その山は引けない)。止めた人は参加しない。
  *   ① 罪の上乗せ: 場の札を払わずに誰でも参加できる(アウトした人も)。参加者は好きな山から1枚引くが自分も見ず、せーので全員一斉にオープン。
  *      セーフなら自分の場に置いて札の★+1、自分の手札か自分の場(縦も横も)と同じ数字ならアウト。
  *      アウトした人は、手札と違えば★1だけ記録(札は捨てる)。(2026-12-25 オーナー決定。「表にするか捨てるか」の選択はなくした)
@@ -531,7 +532,7 @@ export function drawV12(state: GameStateV12, playerId: string, deck: V12DeckId):
     state.discard.push(card);
     const kind = state.eventDeck.pop();
     if (kind === undefined) {
-      afterAction(state, playerId);
+      continueAfterGuard(state, playerId);
       return { ok: true };
     }
     startGuard(state, playerId, kind, deck);
@@ -879,7 +880,17 @@ function finishGuard(state: GameStateV12): void {
   state.lastGuard = record;
   state.events.push({ kind: 'guard', seq: ++state.eventSeq, record });
   state.phase = 'round_active';
-  afterAction(state, f.drawerId);
+  continueAfterGuard(state, f.drawerId);
+}
+
+/** 看守のイベントのあと: 引いた人がまだ続けていれば、そのまま手番を続ける(山札が全部尽きたら全員確定)。アウトになっていたら次の人へ。 */
+function continueAfterGuard(state: GameStateV12, drawerId: string): void {
+  if (!decksEmpty(state) && state.players[drawerId]!.status === 'active') {
+    state.currentTurnId = drawerId;
+    maybeEndRound(state);
+    return;
+  }
+  afterAction(state, drawerId);
 }
 
 // ---------------------------------------------------------------------------
