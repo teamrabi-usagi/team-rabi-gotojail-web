@@ -54,7 +54,7 @@ export interface V12Context {
 
 const GUARD_HELP: Readonly<Record<V12GuardKind, string>> = {
   add: `🃏 場の札を1枚選んで捨てて参加 → 好きな山から1枚引き、表にする(セーフなら★+${V12_ADD_BONUS})か捨てる。アウト中の人は捨てずに参加(手札と違えば★${V12_ADD_BONUS})。`,
-  swap: '🔄 全員、場の札を1枚選んで捨て → 好きな山から1枚引いて、中身を見ずに自分の場へ(かぶればアウト)。場が空なら引くだけ。',
+  swap: '🔄 場の札を1枚選んで捨てて参加 → 好きな山から1枚引いて、中身を見ずに必ず自分の場へ(かぶればアウト)。',
   escape: '🔓 場の札を1枚選んで捨てて参加 → 手札の数字を2つ言い、2つとも当たれば手錠が外れる。',
 };
 
@@ -407,12 +407,10 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
       const any = V12_DECK_IDS.some((d) => view.deckCounts[d] > 0 && d !== myBlocked);
       const picker = payPicker(view, `swap:${view.roundNo}:${view.events.length}`);
       if (picker !== null) panel.appendChild(picker);
-      if (any) panel.appendChild(deckButtons(view, (d) => `${deckLabel(d)}から引いて場に置く`, (d) => callbacks.onGuardSwap(d, picker !== null ? payPick : null)));
-      else {
-        const b = el('button', '', '引ける山がない(場の札を捨てるだけ)');
-        b.addEventListener('click', () => callbacks.onGuardSwap(null, picker !== null ? payPick : null));
-        panel.appendChild(b);
-      }
+      if (any) panel.appendChild(deckButtons(view, (d) => `参加: ${deckLabel(d)}から引いて場に置く`, (d) => callbacks.onGuardSwap(d, picker !== null ? payPick : null)));
+      const pass = el('button', 'secondary', '参加しない');
+      pass.addEventListener('click', () => callbacks.onGuardSwap(null, null));
+      panel.appendChild(pass);
     } else {
       const picker = payPicker(view, `escape:${view.roundNo}:${view.events.length}`);
       if (picker !== null) panel.appendChild(picker);

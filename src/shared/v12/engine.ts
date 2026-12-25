@@ -18,7 +18,7 @@
  *   ① 罪の上乗せ: 場に札がある人は、1枚払って参加できる。好きな山から1枚引き、表にする(自分の場に置く)か捨てるかを選ぶ。
  *      表にしてアウトにならなければ、その札の★に加えて★2。
  *      アウトした人は払わずに参加でき、表にして手札と同じ数字でなければ★2(札は捨てる)。同じなら何も起きない(仮決め)。
- *   ② 罪の交換: 全員、場の★が一番低い札を1枚捨て、好きな山から1枚引いて中身を見ずに自分の場に置く(同じ数字ならアウト)。
+ *   ② 罪の交換: 参加したい人(場に札がある人)は場の札を1枚捨て、好きな山から1枚引いて中身を見ずに必ず自分の場に置く(同じ数字ならアウト)。
  *   ③ 脱獄の企て: 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
  * - アウト: その回戦の★を全部失う。アウトした人(手錠付き)だけ、手札の数字を2つ当てれば手錠が外れる。外れても罰なし。
  * - 全員が止めるかアウトしたら回戦終了。山札が全部尽きても終了。3回戦、3回戦だけ★×2。
@@ -587,8 +587,7 @@ export function v12GuardEligible(state: GameStateV12, kind: V12GuardKind): strin
     // ①罪の上乗せは、アウトした人も払わずに参加できる(待ち時間対策、仮決め)。
     if (kind === 'add' && p.status === 'out') return true;
     if (p.status !== 'active') return false;
-    if (kind === 'swap') return true;
-    if (kind === 'add') return p.field.length > 0;
+    if (kind === 'add' || kind === 'swap') return p.field.length > 0;
     return p.field.length > 0 && p.handcuffed;
   });
 }
@@ -699,16 +698,13 @@ export function guardKeepV12(state: GameStateV12, playerId: string, keep: boolea
   return { ok: true };
 }
 
-/** ②罪の交換: 捨てる場の札(payCardId、省略すると★が一番低い札)と引く山を選ぶ(山札が全部無いときだけ deck=null)。 */
+/** ②罪の交換: deck=null は参加しない。deck を選ぶと、場の札を1枚捨てて(payCardId、省略すると★が一番低い札)その山から1枚引き、見ずに自分の場に置く。 */
 export function guardSwapV12(state: GameStateV12, playerId: string, deck: V12DeckId | null, payCardId: number | null = null): V12Result {
   const bad = checkGuard(state, playerId, 'swap');
   if (bad !== null) return bad;
   const badPay = checkPay(state, playerId, payCardId);
   if (badPay !== null) return badPay;
-  if (deck === null) {
-    const blocked = state.players[playerId]!.blockedDeck;
-    if (V12_DECK_IDS.some((d) => d !== blocked && hasNumberCard(state, d))) return fail('INVALID_DECK', '引く山を選んでください');
-  } else if (!isV12DeckId(deck) || !hasNumberCard(state, deck) || state.players[playerId]!.blockedDeck === deck) {
+  if (deck !== null && (!isV12DeckId(deck) || !hasNumberCard(state, deck) || state.players[playerId]!.blockedDeck === deck)) {
     return fail('INVALID_DECK', 'その山からは引けません');
   }
   state.guard!.choices[playerId]!.deck = deck;
@@ -767,6 +763,10 @@ function maybeResolveGuard(state: GameStateV12): void {
         results.push({ ...common, outcome: 'safe' });
       }
     } else if (g.kind === 'swap') {
+      if (ch.deck === null) {
+        results.push({ ...base, outcome: 'pass' });
+        continue;
+      }
       const paid = payField(p, state, ch.payCardId);
       const drawn = ch.deck === null ? null : drawNumber(state, ch.deck);
       const common = { ...base, joined: true, paid, deck: ch.deck, drawn };

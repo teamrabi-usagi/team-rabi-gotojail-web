@@ -251,19 +251,21 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
     expect(v12RoundYears(state.players.c!)).toBe(0);
   });
 
-  it('② swap: everyone still in drops the lowest field card and blindly places a card from a deck they pick', () => {
-    const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { light: [card(5), guardCard('light')], normal: [card(10)], heavy: [card(13), card(15)] }, ['swap']);
+  it('② swap: those who join discard a field card and blindly place a card from a deck they pick; an empty field cannot join', () => {
+    const state = started(['a', 'b', 'c', 'd']);
+    setup(state, { ...HANDS, d: [4, 10, 15] }, { light: [card(5), guardCard('light')], normal: [card(10)], heavy: [card(13), card(15)] }, ['swap']);
     state.players.a!.field = [{ card: card(9), fromId: null, bonus: 0 }, { card: card(4), fromId: null, bonus: 0 }];
+    state.players.b!.field = [{ card: card(6), fromId: null, bonus: 0 }];
+    state.players.c!.field = [{ card: card(5), fromId: null, bonus: 0 }];
     stopV12(state, 'a'); // a は止めたので対象外
     drawV12(state, 'b', 'light');
-    expect(state.guard!.eligibleIds).toEqual(['b', 'c']);
-    guardSwapV12(state, 'b', 'heavy'); // 15 → セーフ
-    guardSwapV12(state, 'c', 'heavy'); // b が先に15を引いたので c は13(c の手札にない → セーフ)
+    expect(state.guard!.eligibleIds).toEqual(['b', 'c']); // d は場が空なので参加できない
+    guardSwapV12(state, 'b', 'heavy'); // 6 を捨てて 15 → セーフ
+    guardSwapV12(state, 'c', null); // 参加しない
     expect(state.players.b!.field.map((f) => f.card.number)).toEqual([15]);
-    expect(state.players.c!.field.map((f) => f.card.number)).toEqual([13]);
+    expect(state.players.c!.field.map((f) => f.card.number)).toEqual([5]); // 変わらない
     expect(state.players.a!.field.length).toBe(2); // 止めた人は変わらない
-    expect(state.lastGuard!.results.map((r) => r.outcome)).toEqual(['safe', 'safe']);
+    expect(state.lastGuard!.results.map((r) => r.outcome)).toEqual(['safe', 'pass']);
   });
 
   it('② swap can make you out', () => {

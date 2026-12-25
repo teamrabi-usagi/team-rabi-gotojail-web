@@ -171,7 +171,7 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
       }
       case 'swap': {
         if (decks.length === 0) return { type: 'guardSwap', deck: null };
-        if (level === 'easy') return { type: 'guardSwap', deck: decks[Math.floor(rng() * decks.length)]! };
+        if (level === 'easy') return { type: 'guardSwap', deck: rng() < 0.5 ? decks[Math.floor(rng() * decks.length)]! : null };
         // 中身を見ずに置くので、置いたときの見込みが一番よい山。
         let best: { d: V12DeckId; v: number } | null = null;
         for (const d of decks) {
@@ -186,7 +186,8 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
           const v = w === 0 ? -Infinity : sum / w;
           if (best === null || v > best.v) best = { d, v };
         }
-        return { type: 'guardSwap', deck: best!.d };
+        // 捨てる札(場の一番低い札)の★より、引いて置いたときの見込みが高ければ参加する。
+        return { type: 'guardSwap', deck: best !== null && best.v > lowestFieldValue(me) ? best.d : null };
       }
       case 'escape':
         if (level === 'easy') return { type: 'guardEscape', guess: rng() < 0.5 ? randomGuess(rng) : null };
