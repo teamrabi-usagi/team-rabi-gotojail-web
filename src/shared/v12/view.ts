@@ -10,8 +10,8 @@ import {
   v12ChallengerId,
   v12FinalScore,
   v12PardonAsk,
-  v12SmallGame,
-  v12RoundMultiplier,
+  v12UprightBonus,
+  v12UprightBonusPerCard,
   v12RoundYears,
   v12TurnPlayerId,
   V12_DECK_IDS,
@@ -44,7 +44,11 @@ export interface V12PlayerView {
   readonly pardonUsed: boolean;
   readonly blockedDeck: V12DeckId | null;
   readonly handcuffed: boolean;
+  /** この回戦の★見込み(3回戦の縦の札のボーナスも含む)。 */
   readonly roundYears: number;
+  /** この回戦の縦の札のボーナス / ゲーム全体での合計。 */
+  readonly uprightBonus: number;
+  readonly uprightBonusTotal: number;
   readonly roundScores: readonly number[];
   readonly total: number;
   readonly finalScore: number;
@@ -66,9 +70,8 @@ export interface V12View {
   readonly playerOrder: readonly string[];
   readonly phase: V12Phase;
   readonly roundNo: number;
-  readonly roundMultiplier: number;
-  /** 2〜3人(3回戦の×2がない)のゲームか。 */
-  readonly smallGame: boolean;
+  /** この回戦で、縦に置いた札1枚ごとに足す★(3回戦だけ1)。 */
+  readonly uprightBonusPerCard: number;
   /** みのがし札を使うかどうかの答え待ち(先頭)。 */
   readonly pardonAsk: { readonly playerId: string; readonly card: V12Card; readonly cause: 'hand' | 'field' } | null;
   readonly deckCounts: Readonly<Record<V12DeckId, number>>;
@@ -103,8 +106,7 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
     playerOrder: state.playerOrder,
     phase: state.phase,
     roundNo: state.roundNo,
-    roundMultiplier: v12RoundMultiplier(state.roundNo, state.playerOrder.length),
-    smallGame: v12SmallGame(state),
+    uprightBonusPerCard: v12UprightBonusPerCard(state.roundNo),
     pardonAsk: (() => {
       const a = v12PardonAsk(state);
       return a === null ? null : { playerId: a.playerId, card: a.card, cause: a.cause };
@@ -145,7 +147,9 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
         pardonUsed: p.pardonUsed,
         blockedDeck: p.blockedDeck,
         handcuffed: p.handcuffed,
-        roundYears: v12RoundYears(p),
+        roundYears: v12RoundYears(p) + v12UprightBonus(p, state.roundNo),
+        uprightBonus: v12UprightBonus(p, state.roundNo),
+        uprightBonusTotal: p.uprightBonusTotal,
         roundScores: p.roundScores,
         total: p.total,
         finalScore: v12FinalScore(p),

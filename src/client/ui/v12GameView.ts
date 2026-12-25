@@ -4,7 +4,7 @@
  * - 手番: 「止める」か「好きな山から1枚引く」。引いたら「自分の場に置く」か「○○に山分け」(捨てられない)。
  * - 看守札: 「看守が来た!」→ 看守イベント山から引いたイベントを全員に出す。①②③の参加(①は何も払わず、引いた札はせーので一斉にオープン)・②③の捨てる札と山は各自が選ぶ。
  *   ①は場の札を捨てずに誰でも(アウトした人も)参加できる。②③は場の札を1枚選んで捨てて参加。結果は全員にまとめて見せる。
- * - 言い当て(アウトした人): 数字を2つ選ぶ。手錠が外れた人は「★7」。3回戦は★×2(4〜6人のとき。2〜3人は×2なし)。
+ * - 言い当て(アウトした人): 数字を2つ選ぶ。手錠が外れたら最後に＋★7。3回戦は縦に置いた札1枚ごとに★+1。
  */
 
 import {
@@ -22,7 +22,6 @@ import {
   v12DeckOfNumber,
   v12DeckSpec,
   v12FieldValue,
-  v12RoundMultiplier,
   type V12Card,
   type V12DeckId,
   type V12Event,
@@ -267,7 +266,7 @@ function deckStrip(view: V12View): HTMLElement {
     el(
       'div',
       'v10-comp-note',
-      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。相手の手札か場と同じ数字は渡せない)。山分けはお互い★${V12_SHARE}。自分の場の札(横向きに渡された札も)と同じ数字を置いたらアウト。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③罪の取引)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。${view.smallGame ? '' : '3回戦は★×2。'}同点は手錠が外れている人の勝ち。みのがし札(1人1枚)はゲーム中1回だけアウトを無かったことにできる(その山はその回戦引けない)。使わなければ終了時★${V12_PARDON_BONUS}。`,
+      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。相手の手札か場と同じ数字は渡せない)。山分けはお互い★${V12_SHARE}。自分の場の札(横向きに渡された札も)と同じ数字を置いたらアウト。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③罪の取引)から1枚。手錠が外れたら最後に＋★${V12_UNCUFFED_BONUS}。3回戦は縦に置いた札1枚ごとに★+1(横向きの札は付かない)。同点は手錠が外れている人の勝ち。みのがし札(1人1枚)はゲーム中1回だけアウトを無かったことにできる(その山はその回戦引けない)。使わず終われば最後に＋★${V12_PARDON_BONUS}。`,
     ),
   );
   return strip;
@@ -278,8 +277,7 @@ function scoreTable(view: V12View, ctx: V12Context): HTMLElement {
   const head = el('tr');
   head.appendChild(el('th', '', ''));
   for (let r = 1; r <= V12_TOTAL_ROUNDS; r++) {
-    const m = v12RoundMultiplier(r, view.playerOrder.length);
-    head.appendChild(el('th', '', m === 1 ? `${r}回戦` : `${r}回戦(★×${m})`));
+    head.appendChild(el('th', '', r === V12_TOTAL_ROUNDS ? `${r}回戦(縦の札+★1)` : `${r}回戦`));
   }
   for (const h of ['合計', '手錠', 'みのがし札', '得点']) head.appendChild(el('th', '', h));
   table.appendChild(head);
@@ -288,8 +286,8 @@ function scoreTable(view: V12View, ctx: V12Context): HTMLElement {
     row.appendChild(el('td', '', who(view, ctx, p.playerId)));
     for (let r = 1; r <= V12_TOTAL_ROUNDS; r++) {
       const done = p.roundScores[r - 1];
-      const m = v12RoundMultiplier(r, view.playerOrder.length);
-      const fmt = (n: number): string => (m === 1 ? `★${n}` : `★${n}×${m}=${n * m}`);
+      const upright = r === V12_TOTAL_ROUNDS ? (done !== undefined ? p.uprightBonusTotal : p.uprightBonus) : 0;
+      const fmt = (n: number): string => (upright > 0 ? `★${n}(縦の札 +★${upright})` : `★${n}`);
       const live = view.phase !== 'round_end' && view.phase !== 'game_end' && r === view.roundNo ? `(${fmt(p.roundYears)})` : '';
       row.appendChild(el('td', '', done !== undefined ? fmt(done) : live));
     }
@@ -582,15 +580,15 @@ function syncOverlay(view: V12View, ctx: V12Context, callbacks: V12Callbacks): v
   modal.innerHTML = '';
   const summary = view.lastRoundSummary;
   if (view.phase === 'round_end' && summary !== null) {
-    const m = v12RoundMultiplier(summary.roundNo, view.playerOrder.length);
-    modal.appendChild(el('h2', '', `第${summary.roundNo}回戦の結果${m === 1 ? '' : `(この回戦は★×${m})`}`));
+    const last = summary.roundNo === V12_TOTAL_ROUNDS;
+    modal.appendChild(el('h2', '', `第${summary.roundNo}回戦の結果${last ? '(縦に置いた札1枚ごとに★+1)' : ''}`));
     for (const row of summary.players) {
       const line = el('div', 'v10-result-row');
       const head =
         row.status === 'out'
           ? `${who(view, ctx, row.playerId)}: 💥アウト → ★0`
-          : `${who(view, ctx, row.playerId)}: ${breakdown(row.field, row.tokens)} → ★${row.years}${row.multiplier === 1 ? '' : ` ×${row.multiplier} = ★${row.weightedYears}`}`;
-      line.appendChild(el('div', '', `${head}(合計 ★${row.total})${row.handcuffed ? '' : ` 🔓★${V12_UNCUFFED_BONUS}`}`));
+          : `${who(view, ctx, row.playerId)}: ${breakdown(row.field, row.tokens)} ${row.uprightBonus > 0 ? ` + 3回戦 縦の札 +★${row.uprightBonus}` : ''} → ★${row.years}`;
+      line.appendChild(el('div', '', `${head}(合計 ★${row.total})${row.handcuffed ? '' : ` 🔓最後に＋★${V12_UNCUFFED_BONUS}`}`));
       const hand = el('div', 'v10-card-row');
       hand.appendChild(el('span', 'v10-small', '手札:'));
       for (const c of row.hand) hand.appendChild(cardEl(c));
@@ -610,15 +608,17 @@ function syncOverlay(view: V12View, ctx: V12Context, callbacks: V12Callbacks): v
       }),
     );
   } else if (view.phase === 'game_end') {
-    const formula = view.smallGame ? '3回戦の★合計' : '1回戦＋2回戦＋3回戦×2';
-    modal.appendChild(el('h2', '', `🏁 結果発表(${formula}。手錠が外れた人は+★${V12_UNCUFFED_BONUS}、みのがし札 未使用は+★${V12_PARDON_BONUS})`));
+    modal.appendChild(
+      el('h2', '', `🏁 結果発表(1回戦＋2回戦＋3回戦(縦の札1枚ごとに★+1)。最後に、手錠が外れていれば＋★${V12_UNCUFFED_BONUS}、みのがし札が残っていれば＋★${V12_PARDON_BONUS})`),
+    );
     const list = el('ol', 'v9-ranking');
     const sorted = [...view.players].sort((a, b) => b.finalScore - a.finalScore);
     for (const p of sorted) {
       const rank = 1 + sorted.filter((q) => q.finalScore > p.finalScore).length;
       const win = view.winnerIds?.includes(p.playerId) === true;
       const extras = [...(p.handcuffed ? [] : [`手錠${V12_UNCUFFED_BONUS}`]), ...(p.pardonUsed ? [] : [`みのがし札 未使用${V12_PARDON_BONUS}`])];
-      const calc = extras.length === 0 ? `${p.finalScore}` : `${p.total}+${extras.join('+')}=${p.finalScore}`;
+      const upright = p.uprightBonusTotal > 0 ? `(3回戦 縦の札 +★${p.uprightBonusTotal} 込み)` : '';
+      const calc = extras.length === 0 ? `${p.finalScore}${upright}` : `${p.total}${upright}+${extras.join('+')}=${p.finalScore}`;
       list.appendChild(el('li', win ? 'v9-winner' : '', `${rank}位 ${who(view, ctx, p.playerId)} ${calc}${win ? ' 🏆' : ''}`));
     }
     modal.appendChild(list);
@@ -653,18 +653,17 @@ function seatEl(view: V12View, ctx: V12Context, p: V12PlayerView): HTMLElement {
       p.pardonUsed ? 'v12-pardon v12-pardon--used' : 'v12-pardon',
       p.pardonUsed
         ? `🙈 みのがし札 No.${p.prisonerNo}: 使用済み${p.blockedDeck !== null ? `(${deckLabel(p.blockedDeck)}の前。この回戦は引けない)` : ''}`
-        : `🙈 みのがし札 No.${p.prisonerNo}: 未使用(終了時 +★${V12_PARDON_BONUS})`,
+        : `🙈 みのがし札 No.${p.prisonerNo}: 未使用(使わず終われば最後に＋★${V12_PARDON_BONUS})`,
     ),
   );
-  seat.appendChild(el('div', p.handcuffed ? 'v12-cuff' : 'v12-cuff v12-cuff--off', p.handcuffed ? '🔗 手錠' : `🔓 手錠が外れた: ゲーム終了時 ★${V12_UNCUFFED_BONUS}`));
-  const m = view.roundMultiplier;
+  seat.appendChild(el('div', p.handcuffed ? 'v12-cuff' : 'v12-cuff v12-cuff--off', p.handcuffed ? '🔗 手錠' : `🔓 手錠が外れた: 最後に＋★${V12_UNCUFFED_BONUS}`));
   seat.appendChild(
     el(
       'div',
       'v11-estimate',
       p.status === 'out'
         ? `この回の★見込み: ★${p.roundYears}(アウト${p.outBonus > 0 ? '。罪の上乗せの★だけ残る' : ''})`
-        : `この回の★見込み: ★${p.roundYears}${m === 1 ? '' : ` ×${m} = ★${p.roundYears * m}`}(${breakdown(p.field, p.tokens)})`,
+        : `この回の★見込み: ★${p.roundYears}(${breakdown(p.field, p.tokens)}${p.uprightBonus > 0 ? ` + 3回戦 縦の札 +★${p.uprightBonus}` : ''})`,
     ),
   );
   const hand = el('div', 'v10-card-row');
@@ -703,8 +702,8 @@ export function renderV12GameView(container: HTMLElement, view: V12View, ctx: V1
               : '';
   if (status !== '') header.appendChild(el('div', myTurn || view.challengerId === view.viewerPlayerId ? 'v10-your-turn' : '', status));
   root.appendChild(header);
-  if (view.roundMultiplier !== 1 && view.phase !== 'round_end' && view.phase !== 'game_end') {
-    root.appendChild(el('div', 'panel v11-double-banner', `🔥 最終回戦: この回戦は★×${view.roundMultiplier}(手錠の★${V12_UNCUFFED_BONUS}は倍にならない)`));
+  if (view.uprightBonusPerCard > 0 && view.phase !== 'round_end' && view.phase !== 'game_end') {
+    root.appendChild(el('div', 'panel v11-double-banner', `🔥 最終回戦: 自分の場に縦に置いた札1枚ごとに★+${view.uprightBonusPerCard}(横向きの札には付かない)`));
   }
   root.appendChild(deckStrip(view));
 

@@ -24,7 +24,7 @@ import {
   v12Winners,
   decidePardonV12,
   V12_PARDON_BONUS,
-  v12RoundMultiplier,
+  v12UprightBonus,
   type GameStateV12,
   type V12Card,
   type V12DeckId,
@@ -485,7 +485,7 @@ describe('ver12 みのがし札 (1 per player, once per game, any player count)'
     expect(view.players.map((p) => p.prisonerNo)).toEqual([1, 2, 3]);
   });
 
-  it('CPU uses it when this round\'s field ★ (with round 3 ×2) is more than 5', () => {
+  it('CPU uses it when this round\'s field ★ (with the round 3 upright bonus) is more than 5', () => {
     const state = started(['a', 'b', 'c', 'd']);
     setup(state, { ...HANDS, d: [4, 10, 15] }, { light: [card(5), card(1), card(1)] }, ['add'], true);
     state.players.a!.field = [{ card: card(11), fromId: null, bonus: 0 }]; // ★3
@@ -517,45 +517,50 @@ describe('ver12 handcuff, scoring and start player', () => {
     expect(toV12View(state, 'c').players[2]!.hand).not.toBeNull(); // 答えたらオープン
   });
 
-  it('4-6 players: final = R1 + R2 + R3×2 + ★7 if uncuffed (not doubled); start player rotates when nobody went out', () => {
+  it('final = R1 + R2 + R3 (+★1 per upright card in round 3); at the end +★7 if uncuffed; start player rotates when nobody went out', () => {
     const rng = seededRng(9);
     const state = createGameStateV12(['a', 'b', 'c', 'd'], rng);
     for (let r = 1; r <= V12_TOTAL_ROUNDS; r++) {
       setup(state, { ...HANDS, d: [4, 10, 14] }, { light: [], normal: [], heavy: [card(15)] });
       const first = v12TurnPlayerId(state)!;
       expect(first).toBe(['a', 'b', 'c'][r - 1]);
+      expect(toV12View(state, first).uprightBonusPerCard).toBe(r === 3 ? 1 : 0);
       drawV12(state, first, 'heavy');
       placeV12(state, first, null); // ★4 → 山札が全部尽きて回戦終了
       expect(state.phase).toBe('round_end');
       if (r === 3) {
-        expect(state.lastRoundSummary!.players.find((p) => p.playerId === first)).toMatchObject({ years: 4, multiplier: 2, weightedYears: 8 });
+        // 縦の札1枚 → ★4+1
+        expect(state.lastRoundSummary!.players.find((p) => p.playerId === first)).toMatchObject({ years: 5, uprightBonus: 1 });
       }
       advanceFromRoundEndV12(state, rng);
     }
     expect(state.players.a!.total).toBe(4);
-    expect(state.players.c!.total).toBe(8);
+    expect(state.players.c!.total).toBe(5);
+    expect(state.players.c!.uprightBonusTotal).toBe(1);
     state.players.a!.handcuffed = false;
     expect(v12FinalScore(state.players.a!)).toBe(4 + V12_UNCUFFED_BONUS);
-    expect(v12FinalScore(state.players.c!)).toBe(8);
+    expect(v12FinalScore(state.players.c!)).toBe(5);
   });
 
-  it('2-3 players: no ×2 in round 3 (every round ×1)', () => {
-    expect([1, 2, 3].map((r) => v12RoundMultiplier(r, 3))).toEqual([1, 1, 1]);
-    expect([1, 2, 3].map((r) => v12RoundMultiplier(r, 2))).toEqual([1, 1, 1]);
-    expect([1, 2, 3].map((r) => v12RoundMultiplier(r, 4))).toEqual([1, 1, 2]);
-    const rng = seededRng(19);
-    const state = createGameStateV12(['a', 'b', 'c'], rng);
-    for (let r = 1; r <= V12_TOTAL_ROUNDS; r++) {
-      setup(state, HANDS, { light: [], normal: [], heavy: [card(15)] });
-      expect(toV12View(state, 'a').roundMultiplier).toBe(1);
-      const first = v12TurnPlayerId(state)!;
-      drawV12(state, first, 'heavy');
-      placeV12(state, first, null);
-      if (r === 3) expect(state.lastRoundSummary!.players.find((p) => p.playerId === first)).toMatchObject({ years: 4, multiplier: 1, weightedYears: 4 });
-      advanceFromRoundEndV12(state, rng);
+  it('round 3 bonus counts only upright cards (not sideways ones), the same for 2-3 players, and 0 when out', () => {
+    for (const ids of [['a', 'b', 'c'], ['a', 'b', 'c', 'd']]) {
+      const rng = seededRng(29);
+      const state = createGameStateV12(ids, rng);
+      state.roundNo = 3;
+      const a = state.players.a!;
+      a.field = [
+        { card: card(15), fromId: null, bonus: 0 },
+        { card: card(9), fromId: null, bonus: 0 },
+        { card: card(5), fromId: 'b', bonus: 0 },
+      ];
+      expect(v12UprightBonus(a, 3)).toBe(2); // 横向きの5は数えない
+      expect(v12UprightBonus(a, 2)).toBe(0);
+      expect(toV12View(state, 'a').players[0]).toMatchObject({ roundYears: 4 + 3 + 1 + 2, uprightBonus: 2 });
+      a.status = 'out';
+      expect(v12UprightBonus(a, 3)).toBe(0);
     }
-    expect(state.players.c!.total).toBe(4); // 3回戦も×1
   });
+
 
   it('the first player to go out starts the next round', () => {
     const rng = seededRng(10);

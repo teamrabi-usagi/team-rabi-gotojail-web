@@ -25,15 +25,16 @@
  *      (①は払わず見ずに置く。②は払う代わりに、見てから置くか選べる。2026-12-25 オーナー決定)
  *   ③ 罪の取引(旧名: 脱獄の企て): 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
  * - アウト: その回戦の★を全部失う。アウトした人(手錠付き)だけ、手札の数字を2つ当てれば手錠が外れる。外れても罰なし。
- * - 全員が止めるかアウトしたら回戦終了。山札が全部尽きても終了。3回戦、3回戦だけ★×2(4〜6人。2〜3人は全回戦×1)。
- *   最終点＝1回戦＋2回戦＋3回戦×2＋(手錠が外れていれば★7、倍にしない)。一番多い人が勝ち。
+ * - 全員が止めるかアウトしたら回戦終了。山札が全部尽きても終了。3回戦。3回戦だけ、自分の場に縦に置いた札1枚ごとに★+1
+ *   (横向きの札には付かない。人数に関係なし。2026-12-25 オーナー決定で3回戦×2から変更)。
+ *   最終点＝1回戦＋2回戦＋3回戦(縦の札1枚ごとに★+1)。最後に、手錠が外れていれば＋★7、みのがし札が残っていれば＋★5。一番多い人が勝ち。
  *
  *   同点なら手錠が外れている人が勝ち。それも同じなら同時優勝。2〜6人。
  * - みのがし札(1人1枚、囚人番号 No.1〜No.6 入り。2026-12-25 オーナー決定): ゲーム中1回だけ、自分のアウトを無かったことにできる
  *   (手番で置いたとき・看守イベント①②で置いたとき。使うかどうかは本人が選ぶ)。使ったら、アウトの原因の札は捨て札、
  *   その手番(イベント中ならそのイベントの参加)は終わり。みのがし札をその札を引いた山の前に置き、その回戦の終わりまで
  *   その山からは引けない(看守イベントで引くときも)。引ける山が無くなったら止めるしかない。回戦の終わりに使用済みとして片付ける。
- *   最後まで使わなかったら、ゲーム終了時に +★5(3回戦の×2では倍にしない)。
+ *   最後まで使わず終われば、最後に＋★5。
  *   (それまでの「2〜3人は毎回戦の最初のアウトを見逃す」決まりはなくした)
  *
  * 2026-12-25 オーナー決定で、「自分だけ知っている札」と「特殊アウト」はなくした。
@@ -47,13 +48,12 @@ import type { Rng } from '../types.js';
 export const V12_RULES_VERSION = 12;
 export const V12_TOTAL_ROUNDS = 3;
 export const V12_MIN_PLAYERS = 2;
-/** この人数以下では3回戦の×2がない。 */
-export const V12_SMALL_MAX_PLAYERS = 3;
-/** みのがし札を最後まで使わなかった人のゲーム終了時のボーナス(倍にしない)。 */
+/** みのがし札を使わず終わった人が最後にもらう★。 */
 export const V12_PARDON_BONUS = 5;
 export const V12_MAX_PLAYERS = 6;
 export const V12_UNCUFFED_BONUS = 7;
-export const V12_FINAL_ROUND_MULTIPLIER = 2;
+/** 3回戦だけ、自分の場に縦に置いた札1枚ごとに足す★。 */
+export const V12_FINAL_ROUND_UPRIGHT_BONUS = 1;
 /** 山分けで、渡された人・渡した人がそれぞれもらう★。 */
 export const V12_SHARE = 1;
 /** ①罪の上乗せで、表にしてアウトにならなかったときに足す★。 */
@@ -143,6 +143,8 @@ export interface V12PlayerState {
   /** みのがし札を置いた山(この回戦はもう引けない)。 */
   blockedDeck: V12DeckId | null;
   roundScores: number[];
+  /** 3回戦の縦の札のボーナスの合計(内訳の表示用)。 */
+  uprightBonusTotal: number;
   total: number;
 }
 
@@ -218,9 +220,10 @@ export interface V12RoundSummaryRow {
   readonly status: V12Status;
   readonly field: readonly V12FieldCard[];
   readonly tokens: number;
+  /** その回戦の★(3回戦の縦の札のボーナスも含む)。 */
   readonly years: number;
-  readonly multiplier: number;
-  readonly weightedYears: number;
+  /** 3回戦の縦の札のボーナス(★)。 */
+  readonly uprightBonus: number;
   readonly total: number;
   readonly hand: readonly V12Card[];
   readonly handcuffed: boolean;
@@ -285,10 +288,15 @@ function shuffle<T>(items: T[], rng: Rng): T[] {
   return items;
 }
 
-/** その回戦の★の倍率。4〜6人は3回戦だけ×2、2〜3人は全回戦×1(2026-12-25 オーナー決定)。 */
-export function v12RoundMultiplier(roundNo: number, playerCount: number): number {
-  if (playerCount <= V12_SMALL_MAX_PLAYERS) return 1;
-  return roundNo === V12_TOTAL_ROUNDS ? V12_FINAL_ROUND_MULTIPLIER : 1;
+/** その回戦で、縦に置いた札1枚ごとに足す★(3回戦だけ1、ほかは0)。 */
+export function v12UprightBonusPerCard(roundNo: number): number {
+  return roundNo === V12_TOTAL_ROUNDS ? V12_FINAL_ROUND_UPRIGHT_BONUS : 0;
+}
+
+/** 3回戦の縦の札のボーナス(アウトなら0)。 */
+export function v12UprightBonus(p: V12PlayerState, roundNo: number): number {
+  if (p.status === 'out') return 0;
+  return p.field.filter((f) => f.fromId === null).length * v12UprightBonusPerCard(roundNo);
 }
 
 /** 場の札1枚の★(自分で置いた札は山の★＋上乗せ、渡された札は★1)。 */
@@ -302,7 +310,7 @@ export function v12RoundYears(p: V12PlayerState): number {
   return p.outBonus + p.tokens + p.field.reduce((s, f) => s + v12FieldValue(f), 0);
 }
 
-/** 最終点＝合計＋(手錠が外れていれば★7)＋(みのがし札を使わなかったら★5)。どちらも倍にしない。 */
+/** 最終点＝合計＋(最後に、手錠が外れていれば★7)＋(みのがし札を使わず終われば★5)。 */
 export function v12FinalScore(p: V12PlayerState): number {
   return p.total + (p.handcuffed ? 0 : V12_UNCUFFED_BONUS) + (p.pardonUsed ? 0 : V12_PARDON_BONUS);
 }
@@ -353,6 +361,7 @@ export function createGameStateV12(playerIds: readonly string[], rng: Rng): Game
       pardonUsed: false,
       blockedDeck: null,
       roundScores: [],
+      uprightBonusTotal: 0,
       total: 0,
     };
   }
@@ -648,10 +657,6 @@ function hasNumberCard(state: GameStateV12, deck: V12DeckId): boolean {
   return state.decks[deck].some((c) => !c.guard);
 }
 
-/** 3回戦の×2がない少人数(2〜3人)のゲームか。 */
-export function v12SmallGame(state: GameStateV12): boolean {
-  return state.playerOrder.length <= V12_SMALL_MAX_PLAYERS;
-}
 
 /** みのがし札を使うかどうかの答え待ちの先頭。 */
 export function v12PardonAsk(state: GameStateV12): V12PardonAsk | null {
@@ -898,21 +903,20 @@ function continueAfterGuard(state: GameStateV12, drawerId: string): void {
 // ---------------------------------------------------------------------------
 
 function endRound(state: GameStateV12): void {
-  const multiplier = v12RoundMultiplier(state.roundNo, state.playerOrder.length);
   const rows: V12RoundSummaryRow[] = state.playerOrder.map((id) => {
     const p = state.players[id]!;
-    const years = v12RoundYears(p);
-    const weightedYears = years * multiplier;
+    const uprightBonus = v12UprightBonus(p, state.roundNo);
+    const years = v12RoundYears(p) + uprightBonus;
     p.roundScores.push(years);
-    p.total += weightedYears;
+    p.uprightBonusTotal += uprightBonus;
+    p.total += years;
     return {
       playerId: id,
       status: p.status,
       field: p.field,
       tokens: p.tokens,
       years,
-      multiplier,
-      weightedYears,
+      uprightBonus,
       total: p.total,
       hand: p.hand,
       handcuffed: p.handcuffed,

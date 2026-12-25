@@ -2,7 +2,7 @@
  * ver12 の CPU の思考(純粋TS)。材料は本人視点のビュー(toV12View(state, 本人))だけ。
  * 自分の手札は各山から1枚ずつなので、数字 n が手札にある見込み＝(その数字の見えていない枚数)÷(その山の見えていない枚数)で見積もる。
  * - easy: ランダム寄り。
- * - normal: 置く(★×(1−危険) − 危険×今の★)と山分け(★1)の良い方(捨てることはできない。渡せる相手がいなければ置くしかない)。今の★(3回戦は×2で見積もり)が10以上で止める。
+ * - normal: 置く(★×(1−危険) − 危険×今の★)と山分け(★1)の良い方(捨てることはできない。渡せる相手がいなければ置くしかない)。今の★(3回戦の縦の札のボーナスを含む)が10以上で止める。
  *   引く山は見込みが一番よい山。
  * - hard: normal に加えて、止めるかどうかを「次の1枚の見込み」(と今の★の大きさ)で決め、山分けの相手は点の低い人を選ぶ。
  * 看守のイベント・言い当てもそれぞれ簡単な見込みで選ぶ。
@@ -71,9 +71,9 @@ function selfRisk(view: V12View, me: V12PlayerView, n: number, unseen: readonly 
 function selfValue(view: V12View, me: V12PlayerView, card: { number: number; stars: number }, unseen: readonly number[], bonus = 0): number {
   const risk = selfRisk(view, me, card.number, unseen);
   // みのがし札が残っていれば、かぶっても失うのは「使わなかった分の★5」くらいまで(その回の★が大きいときに使う)。
-  const m = view.roundMultiplier;
-  const loss = !me.pardonUsed && me.status === 'active' ? Math.min(me.roundYears, V12_PARDON_BONUS / m) : me.roundYears;
-  return (1 - risk) * (card.stars + bonus) - risk * loss;
+  const loss = !me.pardonUsed && me.status === 'active' ? Math.min(me.roundYears, V12_PARDON_BONUS) : me.roundYears;
+  // 3回戦は縦に置くと★+1。
+  return (1 - risk) * (card.stars + bonus + view.uprightBonusPerCard) - risk * loss;
 }
 
 /** この回戦のログから分かる、自分の手札の数字(アウトの原因が手札だったもの)。 */
@@ -151,10 +151,10 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
   if (view.phase === 'game_end') return view.nextGameReadyIds.includes(playerId) ? null : { type: 'readyNextGame' };
   const unseen = v12UnseenCounts(view);
 
-  // みのがし札: その回の場の★(3回戦×2を含む)が★5より多ければ使う。
+  // みのがし札: その回の場の★(3回戦の縦の札のボーナスを含む)が★5より多ければ使う。
   if (view.pardonAsk !== null) {
     if (view.pardonAsk.playerId !== playerId) return null;
-    return { type: 'pardon', use: me.roundYears * view.roundMultiplier > V12_PARDON_BONUS };
+    return { type: 'pardon', use: me.roundYears > V12_PARDON_BONUS };
   }
 
   if (view.phase === 'guard' && view.guard !== null) {
@@ -233,13 +233,13 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
     case 'easy':
       return rng() < 0.08 + 0.03 * me.roundYears ? { type: 'stop' } : { type: 'draw', deck: decks[Math.floor(rng() * decks.length)]! };
     case 'normal': {
-      if (me.roundYears * view.roundMultiplier >= (othersActive ? 10 : 5)) return { type: 'stop' };
+      if (me.roundYears >= (othersActive ? 10 : 5)) return { type: 'stop' };
       return { type: 'draw', deck: bestDeck(view, me, unseen) ?? decks[0]! };
     }
     case 'hard': {
       const d = bestDeck(view, me, unseen);
       // 引いたら必ず出すので、次の1枚の見込みがマイナス(か小さい)、または今の★が大きければ止める。
-      if (d === null || v12DeckValue(view, me, d, unseen) <= 0.3 || me.roundYears * view.roundMultiplier >= 14) return { type: 'stop' };
+      if (d === null || v12DeckValue(view, me, d, unseen) <= 0.3 || me.roundYears >= 14) return { type: 'stop' };
       return { type: 'draw', deck: d };
     }
   }
