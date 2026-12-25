@@ -9,7 +9,8 @@ import {
   v12GiveTargets,
   v12ChallengerId,
   v12FinalScore,
-  v12PardonEnabled,
+  v12PardonAsk,
+  v12SmallGame,
   v12RoundMultiplier,
   v12RoundYears,
   v12TurnPlayerId,
@@ -37,7 +38,9 @@ export interface V12PlayerView {
   /** アウト中に①罪の上乗せで得た★。 */
   readonly outBonus: number;
   readonly received: number;
-  /** 2〜3人の見逃しをこの回戦で使ったか / 引けなくなった山。 */
+  /** 囚人番号(席の順に No.1〜No.6。みのがし札に書いてある)。 */
+  readonly prisonerNo: number;
+  /** みのがし札をもう使ったか(ゲーム中1回) / みのがし札を置いた山(この回戦は引けない)。 */
   readonly pardonUsed: boolean;
   readonly blockedDeck: V12DeckId | null;
   readonly handcuffed: boolean;
@@ -64,8 +67,10 @@ export interface V12View {
   readonly phase: V12Phase;
   readonly roundNo: number;
   readonly roundMultiplier: number;
-  /** 2〜3人の「見逃し」があるゲームか。 */
-  readonly pardonEnabled: boolean;
+  /** 2〜3人(3回戦の×2がない)のゲームか。 */
+  readonly smallGame: boolean;
+  /** みのがし札を使うかどうかの答え待ち(先頭)。 */
+  readonly pardonAsk: { readonly playerId: string; readonly card: V12Card; readonly cause: 'hand' | 'field' } | null;
   readonly deckCounts: Readonly<Record<V12DeckId, number>>;
   readonly turnPlayerId: string | null;
   readonly challengerId: string | null;
@@ -99,7 +104,11 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
     phase: state.phase,
     roundNo: state.roundNo,
     roundMultiplier: v12RoundMultiplier(state.roundNo, state.playerOrder.length),
-    pardonEnabled: v12PardonEnabled(state),
+    smallGame: v12SmallGame(state),
+    pardonAsk: (() => {
+      const a = v12PardonAsk(state);
+      return a === null ? null : { playerId: a.playerId, card: a.card, cause: a.cause };
+    })(),
     deckCounts: Object.fromEntries(V12_DECK_IDS.map((d) => [d, state.decks[d].length])) as Record<V12DeckId, number>,
     turnPlayerId: v12TurnPlayerId(state),
     challengerId: v12ChallengerId(state),
@@ -132,6 +141,7 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
         tokens: p.tokens,
         outBonus: p.outBonus,
         received: p.received,
+        prisonerNo: state.playerOrder.indexOf(id) + 1,
         pardonUsed: p.pardonUsed,
         blockedDeck: p.blockedDeck,
         handcuffed: p.handcuffed,

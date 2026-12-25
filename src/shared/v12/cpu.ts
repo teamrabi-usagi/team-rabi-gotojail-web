@@ -10,12 +10,13 @@
 
 import type { Rng } from '../types.js';
 import type { CpuLevel } from '../cpu/cpuPlayer.js';
-import { V12_ADD_BONUS, V12_DECKS, V12_DECK_IDS, V12_SHARE, v12DeckOfNumber, v12DeckSpec, type V12Card, type V12DeckId } from './engine.js';
+import { V12_ADD_BONUS, V12_PARDON_BONUS, V12_DECKS, V12_DECK_IDS, V12_SHARE, v12DeckOfNumber, v12DeckSpec, type V12Card, type V12DeckId } from './engine.js';
 import type { V12PlayerView, V12View } from './view.js';
 
 export type V12CpuAction =
   | { readonly type: 'draw'; readonly deck: V12DeckId }
   | { readonly type: 'stop' }
+  | { readonly type: 'pardon'; readonly use: boolean }
   | { readonly type: 'place'; readonly toId: string | null }
   | { readonly type: 'challenge'; readonly guess: readonly number[] }
   | { readonly type: 'guardAddJoin'; readonly deck: V12DeckId | null }
@@ -69,8 +70,9 @@ function selfRisk(view: V12View, me: V12PlayerView, n: number, unseen: readonly 
 
 function selfValue(view: V12View, me: V12PlayerView, card: { number: number; stars: number }, unseen: readonly number[], bonus = 0): number {
   const risk = selfRisk(view, me, card.number, unseen);
-  // 2〜3人でまだ見逃しが残っていれば、かぶっても★は失わない(札を捨てるだけ)。
-  const loss = view.pardonEnabled && !me.pardonUsed && me.status === 'active' ? 0 : me.roundYears;
+  // みのがし札が残っていれば、かぶっても失うのは「使わなかった分の★5」くらいまで(その回の★が大きいときに使う)。
+  const m = view.roundMultiplier;
+  const loss = !me.pardonUsed && me.status === 'active' ? Math.min(me.roundYears, V12_PARDON_BONUS / m) : me.roundYears;
   return (1 - risk) * (card.stars + bonus) - risk * loss;
 }
 
@@ -96,7 +98,7 @@ export function v12DeckValue(view: V12View, me: V12PlayerView, d: V12DeckId, uns
   return w === 0 ? 0 : sum / w;
 }
 
-/** 本人がいま引ける山(残っていて、見逃しで止められていない山)。 */
+/** 本人がいま引ける山(残っていて、みのがし札で止められていない山)。 */
 function nonEmptyDecks(view: V12View): V12DeckId[] {
   const me = view.players.find((p) => p.playerId === view.viewerPlayerId);
   return V12_DECK_IDS.filter((d) => view.deckCounts[d] > 0 && me?.blockedDeck !== d);
@@ -148,6 +150,12 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
   if (view.phase === 'round_end') return view.roundResultReadyIds.includes(playerId) ? null : { type: 'readRoundResult' };
   if (view.phase === 'game_end') return view.nextGameReadyIds.includes(playerId) ? null : { type: 'readyNextGame' };
   const unseen = v12UnseenCounts(view);
+
+  // みのがし札: その回の場の★(3回戦×2を含む)が★5より多ければ使う。
+  if (view.pardonAsk !== null) {
+    if (view.pardonAsk.playerId !== playerId) return null;
+    return { type: 'pardon', use: me.roundYears * view.roundMultiplier > V12_PARDON_BONUS };
+  }
 
   if (view.phase === 'guard' && view.guard !== null) {
     const g = view.guard;

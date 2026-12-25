@@ -158,6 +158,7 @@ function render(): void {
         onDraw: (deck) => socket.emit('v12:draw', { deck }),
         onPlace: (toId) => socket.emit('v12:place', { toId }),
         onStop: () => socket.emit('v12:stop'),
+        onPardon: (use) => socket.emit('v12:pardon', { use }),
         onChallenge: (guess) => socket.emit('v12:challenge', { guess }),
         onGuardAdd: (deck) => socket.emit('v12:guardAdd', { deck }),
         onGuardSwap: (deck, payCardId) => socket.emit('v12:guardSwap', { deck, payCardId }),

@@ -22,6 +22,8 @@ import {
   v12RoundYears,
   v12TurnPlayerId,
   v12Winners,
+  decidePardonV12,
+  V12_PARDON_BONUS,
   v12RoundMultiplier,
   type GameStateV12,
   type V12Card,
@@ -371,50 +373,63 @@ describe('ver12 guard events: you choose which field card to discard', () => {
   });
 });
 
-describe('ver12 pardon (2-3 players)', () => {
-  it('2 players can play; the first out of a round is pardoned (card discarded, turn ends, that deck is blocked), the second is an out', () => {
-    const state = started(['a', 'b']);
-    setup(state, { a: [1, 7, 12], b: [2, 8, 13] }, { light: [card(5), card(1)], normal: [card(10), card(7)], heavy: [card(14)] }, ['add'], true);
-    expect(toV12View(state, 'a').pardonEnabled).toBe(true);
+describe('ver12 みのがし札 (1 per player, once per game, any player count)', () => {
+  it('at the moment of an out you choose: use it (card discarded, turn ends, that deck blocked this round) or take the out', () => {
+    const state = started(['a', 'b', 'c', 'd']);
+    setup(state, { ...HANDS, d: [4, 10, 15] }, { light: [card(5), card(1)], normal: [card(10), card(7)], heavy: [card(14)] }, ['add'], true);
+    state.players.a!.field = [{ card: card(11), fromId: null, bonus: 0 }];
     drawV12(state, 'a', 'light'); // 1 は a の手札
     expect(placeV12(state, 'a', null).ok).toBe(true);
-    expect(state.players.a!.status).toBe('active');
-    expect(state.players.a!.pardonUsed).toBe(true);
-    expect(state.players.a!.blockedDeck).toBe('light');
+    const ask = toV12View(state, 'b').pardonAsk;
+    expect(ask).toMatchObject({ playerId: 'a', cause: 'hand' });
+    expect(ask!.card.number).toBe(1);
+    expect(v12TurnPlayerId(state)).toBeNull(); // 答えるまで進まない
+    expect(drawV12(state, 'b', 'heavy')).toMatchObject({ ok: false });
+    expect(decidePardonV12(state, 'b', true)).toMatchObject({ ok: false, code: 'NO_PARDON' });
+    expect(decidePardonV12(state, 'a', true).ok).toBe(true);
+    expect(state.players.a!).toMatchObject({ status: 'active', pardonUsed: true, blockedDeck: 'light' });
+    expect(v12RoundYears(state.players.a!)).toBe(3); // 場の★は守られた
     expect(state.discard.map((c) => c.number)).toEqual([1]);
     expect(state.events.at(-1)).toMatchObject({ result: 'pardoned', cause: 'hand' });
     expect(v12TurnPlayerId(state)).toBe('b'); // 手番は終わる
-    drawV12(state, 'b', 'heavy'); // 14
-    placeV12(state, 'b', null);
+    stopV12(state, 'b');
+    stopV12(state, 'c');
+    stopV12(state, 'd');
     expect(drawV12(state, 'a', 'light')).toMatchObject({ ok: false, code: 'BLOCKED_DECK' });
-    drawV12(state, 'a', 'normal'); // 7 は a の手札 → 2回目はアウト
+    drawV12(state, 'a', 'normal'); // 7 は a の手札 → もうみのがし札は無いのでアウト
     placeV12(state, 'a', null);
+    expect(state.pardonQueue).toEqual([]);
     expect(state.players.a!.status).toBe('out');
   });
 
-  it('the pardon also applies when an event places a card, and blocked decks cannot be chosen in events', () => {
+  it('choosing not to use it is an out, and the card stays for later', () => {
+    const state = started(['a', 'b']);
+    setup(state, { a: [1, 7, 12], b: [2, 8, 13] }, { light: [card(5), card(1)] }, ['add'], true);
+    drawV12(state, 'a', 'light');
+    placeV12(state, 'a', null);
+    expect(decidePardonV12(state, 'a', false).ok).toBe(true);
+    expect(state.players.a!).toMatchObject({ status: 'out', pardonUsed: false, blockedDeck: null });
+    expect(state.events.at(-1)).toMatchObject({ result: 'out', cause: 'hand' });
+  });
+
+  it('also when an event places a card: the event waits for the answer, then all results open together', () => {
     const state = started(['a', 'b', 'c']);
     setup(state, HANDS, { light: [guardCard('light')], heavy: [card(15), card(12)], normal: [card(11), card(10)] }, ['add', 'swap'], true);
     state.players.a!.field = [{ card: card(9), fromId: null, bonus: 0 }, { card: card(5), fromId: null, bonus: 0 }];
-    expect(drawV12(state, 'b', 'light')).toMatchObject({ ok: false, code: 'NOT_YOUR_TURN' });
     drawV12(state, 'a', 'light'); // 看守 → ②罪の交換
-    expect(state.guard!.kind).toBe('swap');
     guardSwapV12(state, 'a', 'heavy'); // 12 は a の手札(場に札があるのは a だけ)
-    guardSwapKeepV12(state, 'a', true); // 置く → 見逃し
+    guardSwapKeepV12(state, 'a', true); // 置く → みのがし札を使うか聞かれる
+    expect(state.lastGuard).toBeNull(); // 結果はまだ出ない
+    expect(toV12View(state, 'c').pardonAsk).toMatchObject({ playerId: 'a' });
+    expect(decidePardonV12(state, 'a', true).ok).toBe(true);
     expect(state.players.a!.status).toBe('active');
     expect(state.players.a!.blockedDeck).toBe('heavy');
     expect(state.lastGuard!.results[0]).toMatchObject({ playerId: 'a', outcome: 'pardoned' });
-    expect(toV12View(state, 'a').players[0]).toMatchObject({ pardonUsed: true, blockedDeck: 'heavy' });
+    expect(state.phase).toBe('round_active');
+    expect(v12TurnPlayerId(state)).toBe('b');
   });
 
-  it('4 or more players get no pardon; the pardon resets each round', () => {
-    const four = started(['a', 'b', 'c', 'd']);
-    setup(four, { ...HANDS, d: [4, 10, 15] }, { light: [card(1)] }, ['add'], true);
-    expect(toV12View(four, 'a').pardonEnabled).toBe(false);
-    drawV12(four, 'a', 'light');
-    placeV12(four, 'a', null);
-    expect(four.players.a!.status).toBe('out');
-
+  it('it is once per game; the blocked deck resets each round; unused gives +★5 at the end (not doubled)', () => {
     const rng = seededRng(5);
     const three = createGameStateV12(['a', 'b', 'c'], rng);
     three.players.a!.pardonUsed = true;
@@ -422,7 +437,25 @@ describe('ver12 pardon (2-3 players)', () => {
     for (const id of ['a', 'b', 'c']) three.players[id]!.status = 'stopped';
     three.phase = 'round_end';
     advanceFromRoundEndV12(three, rng);
-    expect(three.players.a!).toMatchObject({ pardonUsed: false, blockedDeck: null });
+    expect(three.players.a!).toMatchObject({ pardonUsed: true, blockedDeck: null });
+    three.players.a!.total = 10;
+    three.players.b!.total = 10;
+    expect(v12FinalScore(three.players.a!)).toBe(10);
+    expect(v12FinalScore(three.players.b!)).toBe(10 + V12_PARDON_BONUS);
+    const view = toV12View(three, 'a');
+    expect(view.players.map((p) => p.prisonerNo)).toEqual([1, 2, 3]);
+  });
+
+  it('CPU uses it when this round\'s field ★ (with round 3 ×2) is more than 5', () => {
+    const state = started(['a', 'b', 'c', 'd']);
+    setup(state, { ...HANDS, d: [4, 10, 15] }, { light: [card(5), card(1), card(1)] }, ['add'], true);
+    state.players.a!.field = [{ card: card(11), fromId: null, bonus: 0 }]; // ★3
+    drawV12(state, 'a', 'light');
+    placeV12(state, 'a', null);
+    expect(decideV12CpuAction({ playerId: 'a', level: 'normal', view: toV12View(state, 'a'), rng: seededRng(1) })).toEqual({ type: 'pardon', use: false });
+    state.players.a!.field.push({ card: card(14), fromId: null, bonus: 0 }); // ★3+4=7
+    expect(decideV12CpuAction({ playerId: 'a', level: 'hard', view: toV12View(state, 'a'), rng: seededRng(1) })).toEqual({ type: 'pardon', use: true });
+    expect(decideV12CpuAction({ playerId: 'b', level: 'hard', view: toV12View(state, 'b'), rng: seededRng(1) })).toBeNull();
   });
 });
 
@@ -546,6 +579,8 @@ describe('ver12 CPU', () => {
               ? drawV12(state, id, a.deck)
               : a.type === 'place'
                 ? placeV12(state, id, a.toId)
+                : a.type === 'pardon'
+                ? decidePardonV12(state, id, a.use)
                 : a.type === 'stop'
                   ? stopV12(state, id)
                   : a.type === 'challenge'

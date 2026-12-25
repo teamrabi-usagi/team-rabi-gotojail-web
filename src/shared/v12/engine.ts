@@ -20,7 +20,7 @@
  *      アウトした人は、手札と違えば★1だけ記録(札は捨てる)。(2026-12-25 オーナー決定。「表にするか捨てるか」の選択はなくした)
  *      ①は何も払わないので場の数字が減らずアウトしやすく、②は場の札を1枚捨てる分アウトしにくい。
  *   ② 罪の交換: 参加したい人(場に札がある人)は場の札を1枚選んで一斉に捨て、好きな山から1枚引いて自分だけ見る。
- *      せーので、置く人は一斉に自分の場に縦に置く(手札か場の札と同じ数字ならアウト、2〜3人は見逃しあり)。置かない人は伏せたまま捨てる。
+ *      せーので、置く人は一斉に自分の場に縦に置く(手札か場の札と同じ数字ならアウト、みのがし札が残っていれば使える)。置かない人は伏せたまま捨てる。
  *      (①は払わず見ずに置く。②は払う代わりに、見てから置くか選べる。2026-12-25 オーナー決定)
  *   ③ 罪の取引(旧名: 脱獄の企て): 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
  * - アウト: その回戦の★を全部失う。アウトした人(手錠付き)だけ、手札の数字を2つ当てれば手錠が外れる。外れても罰なし。
@@ -28,9 +28,12 @@
  *   最終点＝1回戦＋2回戦＋3回戦×2＋(手錠が外れていれば★7、倍にしない)。一番多い人が勝ち。
  *
  *   同点なら手錠が外れている人が勝ち。それも同じなら同時優勝。2〜6人。
- * - 2〜3人のときだけ「見逃し」: 各回戦、1回目のアウト(自分の手札か自分の場の札と同じ数字を置いた)は見逃す。
- *   その札は捨てて手番は終わり、その回戦は続けられる。2回目でアウト。見逃した札が出た山からは、その回戦はもう引けない
- *   (看守イベント①②でも選べない)。引ける山が無くなったら止めるしかない。看守イベントで置いたときも見逃しを使う(仮決め)。
+ * - みのがし札(1人1枚、囚人番号 No.1〜No.6 入り。2026-12-25 オーナー決定): ゲーム中1回だけ、自分のアウトを無かったことにできる
+ *   (手番で置いたとき・看守イベント①②で置いたとき。使うかどうかは本人が選ぶ)。使ったら、アウトの原因の札は捨て札、
+ *   その手番(イベント中ならそのイベントの参加)は終わり。みのがし札をその札を引いた山の前に置き、その回戦の終わりまで
+ *   その山からは引けない(看守イベントで引くときも)。引ける山が無くなったら止めるしかない。回戦の終わりに使用済みとして片付ける。
+ *   最後まで使わなかったら、ゲーム終了時に +★5(3回戦の×2では倍にしない)。
+ *   (それまでの「2〜3人は毎回戦の最初のアウトを見逃す」決まりはなくした)
  *
  * 2026-12-25 オーナー決定で、「自分だけ知っている札」と「特殊アウト」はなくした。
  * 看守イベント②③は「場の札を1枚捨てて参加」(どの札かは本人が選ぶ。縦の札も横向きの札も)。①は捨てずに参加(2026-12-25 オーナー決定)。
@@ -43,8 +46,10 @@ import type { Rng } from '../types.js';
 export const V12_RULES_VERSION = 12;
 export const V12_TOTAL_ROUNDS = 3;
 export const V12_MIN_PLAYERS = 2;
-/** この人数以下のときだけ「見逃し」(各回戦1回目のアウトを見逃す)がある。 */
-export const V12_PARDON_MAX_PLAYERS = 3;
+/** この人数以下では3回戦の×2がない。 */
+export const V12_SMALL_MAX_PLAYERS = 3;
+/** みのがし札を最後まで使わなかった人のゲーム終了時のボーナス(倍にしない)。 */
+export const V12_PARDON_BONUS = 5;
 export const V12_MAX_PLAYERS = 6;
 export const V12_UNCUFFED_BONUS = 7;
 export const V12_FINAL_ROUND_MULTIPLIER = 2;
@@ -132,9 +137,9 @@ export interface V12PlayerState {
   status: V12Status;
   handcuffed: boolean;
   challengeUsed: boolean;
-  /** 2〜3人の「見逃し」をこの回戦で使ったか。 */
+  /** みのがし札をもう使ったか(ゲーム中1回だけ)。 */
   pardonUsed: boolean;
-  /** 見逃してもらった札が出た山(この回戦はもう引けない)。 */
+  /** みのがし札を置いた山(この回戦はもう引けない)。 */
   blockedDeck: V12DeckId | null;
   roundScores: number[];
   total: number;
@@ -149,7 +154,7 @@ export type V12Event =
       readonly playerId: string;
       readonly card: V12Card;
       readonly toId: string | null;
-      /** pardoned: 2〜3人の見逃し(アウトにならず札は捨てる)。 */
+      /** pardoned: みのがし札を使った(アウトにならず札は捨てる)。 */
       readonly result: 'safe' | 'out' | 'given' | 'pardoned';
       readonly cause: V12OutCause | null;
       readonly lostYears: number;
@@ -239,6 +244,10 @@ export interface GameStateV12 {
   eventDeck: V12GuardKind[];
   /** この回戦で最初にアウトした人(次の回戦のスタートプレイヤー)。 */
   firstOutId: string | null;
+  /** みのがし札を使うかどうかの答え待ち(先頭から順に)。 */
+  pardonQueue: V12PardonAsk[];
+  /** 看守イベントの途中でみのがし札の答えを待っているときの、まとめ途中の結果。 */
+  guardFinish: { kind: V12GuardKind; drawerId: string; deck: V12DeckId; results: V12GuardResult[] } | null;
   currentTurnId: string | null;
   pendingCard: V12Card | null;
   guard: V12GuardPending | null;
@@ -250,6 +259,15 @@ export interface GameStateV12 {
   roundResultReadyIds: string[];
   nextGameReadyIds: string[];
   winnerIds: string[] | null;
+}
+
+/** みのがし札を使うかどうかの問い。from='turn' は手番で置いたとき、'guard' は看守イベントで置いたとき(resultIndex はその結果の位置)。 */
+export interface V12PardonAsk {
+  readonly playerId: string;
+  readonly card: V12Card;
+  readonly cause: V12OutCause;
+  readonly from: 'turn' | 'guard';
+  readonly resultIndex: number | null;
 }
 
 export type V12Result = { ok: true } | { ok: false; code: string; message: string };
@@ -268,7 +286,7 @@ function shuffle<T>(items: T[], rng: Rng): T[] {
 
 /** その回戦の★の倍率。4〜6人は3回戦だけ×2、2〜3人は全回戦×1(2026-12-25 オーナー決定)。 */
 export function v12RoundMultiplier(roundNo: number, playerCount: number): number {
-  if (playerCount <= V12_PARDON_MAX_PLAYERS) return 1;
+  if (playerCount <= V12_SMALL_MAX_PLAYERS) return 1;
   return roundNo === V12_TOTAL_ROUNDS ? V12_FINAL_ROUND_MULTIPLIER : 1;
 }
 
@@ -283,8 +301,9 @@ export function v12RoundYears(p: V12PlayerState): number {
   return p.outBonus + p.tokens + p.field.reduce((s, f) => s + v12FieldValue(f), 0);
 }
 
+/** 最終点＝合計＋(手錠が外れていれば★7)＋(みのがし札を使わなかったら★5)。どちらも倍にしない。 */
 export function v12FinalScore(p: V12PlayerState): number {
-  return p.total + (p.handcuffed ? 0 : V12_UNCUFFED_BONUS);
+  return p.total + (p.handcuffed ? 0 : V12_UNCUFFED_BONUS) + (p.pardonUsed ? 0 : V12_PARDON_BONUS);
 }
 
 /** 3つの山(看守札なし)。 */
@@ -351,6 +370,8 @@ export function createGameStateV12(playerIds: readonly string[], rng: Rng): Game
     guard: null,
     lastGuard: null,
     challengeQueue: [],
+    pardonQueue: [],
+    guardFinish: null,
     events: [],
     eventSeq: 0,
     lastRoundSummary: null,
@@ -374,6 +395,8 @@ function startRound(state: GameStateV12, rng: Rng): void {
   state.discard = [];
   state.events = [];
   state.challengeQueue = [];
+  state.pardonQueue = [];
+  state.guardFinish = null;
   state.pendingCard = null;
   state.guard = null;
   state.lastGuard = null;
@@ -387,7 +410,7 @@ function startRound(state: GameStateV12, rng: Rng): void {
     p.received = 0;
     p.status = 'active';
     p.challengeUsed = false;
-    p.pardonUsed = false;
+    // みのがし札はゲーム中1回だけ(使ったかどうかは回戦をまたいで残る)。山の前の札は回戦の終わりに片付ける。
     p.blockedDeck = null;
   }
   V12_DECK_IDS.forEach((d, i) => {
@@ -404,11 +427,11 @@ function activeIds(state: GameStateV12): string[] {
 }
 
 export function v12ChallengerId(state: GameStateV12): string | null {
-  return state.phase === 'round_active' ? (state.challengeQueue[0] ?? null) : null;
+  return state.phase === 'round_active' && state.pardonQueue.length === 0 ? (state.challengeQueue[0] ?? null) : null;
 }
 
 export function v12TurnPlayerId(state: GameStateV12): string | null {
-  return state.phase === 'round_active' && state.challengeQueue.length === 0 ? state.currentTurnId : null;
+  return state.phase === 'round_active' && state.pardonQueue.length === 0 && state.challengeQueue.length === 0 ? state.currentTurnId : null;
 }
 
 /** 自分の場に置くとアウトになる数字か(自分の手札か、自分の場の札と同じ。縦の札も横向きに渡された札も数える)。 */
@@ -436,6 +459,7 @@ export function v12BalanceTargets(state: GameStateV12, giverId: string): string[
 function checkTurn(state: GameStateV12, playerId: string): V12Result | null {
   if (state.players[playerId] === undefined) return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
   if (state.phase !== 'round_active') return fail('INVALID_PHASE', 'いまは手番ではありません');
+  if (state.pardonQueue.length > 0) return fail('PARDON_PENDING', 'みのがし札を使うかどうかの答えを待っています');
   if (state.challengeQueue.length > 0) return fail('CHALLENGE_PENDING', '言い当ての答えを待っています');
   if (state.currentTurnId !== playerId) return fail('NOT_YOUR_TURN', 'あなたの手番ではありません');
   return null;
@@ -479,7 +503,7 @@ function afterAction(state: GameStateV12, actorId: string): void {
 }
 
 function maybeEndRound(state: GameStateV12): void {
-  if (state.phase !== 'round_active' || state.challengeQueue.length > 0 || activeIds(state).length > 0) return;
+  if (state.phase !== 'round_active' || state.pardonQueue.length > 0 || state.challengeQueue.length > 0 || activeIds(state).length > 0) return;
   endRound(state);
 }
 
@@ -499,7 +523,7 @@ export function drawV12(state: GameStateV12, playerId: string, deck: V12DeckId):
   if (bad !== null) return bad;
   if (state.pendingCard !== null) return fail('MUST_PLACE', '引いた札を置いてください');
   if (!isV12DeckId(deck)) return fail('INVALID_DECK', 'その山はありません');
-  if (state.players[playerId]!.blockedDeck === deck) return fail('BLOCKED_DECK', '見逃してもらった札が出た山からは、この回戦はもう引けません');
+  if (state.players[playerId]!.blockedDeck === deck) return fail('BLOCKED_DECK', 'みのがし札を置いた山からは、この回戦はもう引けません');
   const card = state.decks[deck].pop();
   if (card === undefined) return fail('DECK_EMPTY', 'その山はもうありません');
   if (card.guard) {
@@ -544,8 +568,10 @@ export function placeV12(state: GameStateV12, playerId: string, toId: string | n
   state.pendingCard = null;
   const inHand = me.hand.some((c) => c.number === card.number);
   const inField = me.field.some((f) => f.card.number === card.number);
-  if ((inHand || inField) && tryPardon(state, me, card)) {
-    state.events.push({ kind: 'place', seq: ++state.eventSeq, playerId, card, toId: null, result: 'pardoned', cause: inHand ? 'hand' : 'field', lostYears: 0 });
+  if ((inHand || inField) && !me.pardonUsed) {
+    // みのがし札が残っている: 使うかどうかを本人に聞く(答えるまで手番は進まない)。
+    state.pardonQueue.push({ playerId, card, cause: inHand ? 'hand' : 'field', from: 'turn', resultIndex: null });
+    return { ok: true };
   } else if (inHand || inField) {
     state.discard.push(card);
     const lost = bust(state, me);
@@ -621,24 +647,51 @@ function hasNumberCard(state: GameStateV12, deck: V12DeckId): boolean {
   return state.decks[deck].some((c) => !c.guard);
 }
 
-/** 2〜3人のときの「見逃し」が使えるゲームか。 */
-export function v12PardonEnabled(state: GameStateV12): boolean {
-  return state.playerOrder.length <= V12_PARDON_MAX_PLAYERS;
+/** 3回戦の×2がない少人数(2〜3人)のゲームか。 */
+export function v12SmallGame(state: GameStateV12): boolean {
+  return state.playerOrder.length <= V12_SMALL_MAX_PLAYERS;
 }
 
-/** その人がいま引ける山(山札が残っていて、見逃しで止められていない山)。 */
+/** みのがし札を使うかどうかの答え待ちの先頭。 */
+export function v12PardonAsk(state: GameStateV12): V12PardonAsk | null {
+  return state.pardonQueue[0] ?? null;
+}
+
+/** その人がいま引ける山(山札が残っていて、みのがし札で止められていない山)。 */
 export function v12DrawableDecks(state: GameStateV12, playerId: string): V12DeckId[] {
   const p = state.players[playerId];
   return V12_DECK_IDS.filter((d) => state.decks[d].length > 0 && p?.blockedDeck !== d);
 }
 
-/** 2〜3人の見逃し: まだ使っていなければ、アウトにせず札を捨て、その札の山をこの回戦は引けなくする。使えたら true。 */
-function tryPardon(state: GameStateV12, p: V12PlayerState, card: V12Card): boolean {
-  if (!v12PardonEnabled(state) || p.pardonUsed) return false;
-  p.pardonUsed = true;
-  p.blockedDeck = card.deck;
-  state.discard.push(card);
-  return true;
+/**
+ * みのがし札を使う(use=true)か、使わずにアウトになるか。アウトの原因の札はどちらでも捨て札。
+ * 使ったら、その札を引いた山の前にみのがし札を置き、この回戦はその山から引けない。
+ */
+export function decidePardonV12(state: GameStateV12, playerId: string, use: boolean): V12Result {
+  if (state.players[playerId] === undefined) return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
+  const ask = state.pardonQueue[0];
+  if (ask === undefined || ask.playerId !== playerId) return fail('NO_PARDON', 'いまはみのがし札を使うかどうかを選ぶときではありません');
+  const p = state.players[playerId]!;
+  state.pardonQueue.shift();
+  state.discard.push(ask.card);
+  let lost = 0;
+  if (use === true) {
+    p.pardonUsed = true;
+    p.blockedDeck = ask.card.deck;
+  } else {
+    lost = bust(state, p);
+  }
+  if (ask.from === 'turn') {
+    state.events.push({ kind: 'place', seq: ++state.eventSeq, playerId, card: ask.card, toId: null, result: use === true ? 'pardoned' : 'out', cause: ask.cause, lostYears: lost });
+    afterAction(state, playerId);
+    return { ok: true };
+  }
+  const f = state.guardFinish;
+  if (f !== null && ask.resultIndex !== null) {
+    f.results[ask.resultIndex] = { ...f.results[ask.resultIndex]!, outcome: use === true ? 'pardoned' : 'out', lostYears: lost };
+  }
+  if (!state.pardonQueue.some((a) => a.from === 'guard')) finishGuard(state);
+  return { ok: true };
 }
 
 function anyNumberCard(state: GameStateV12): boolean {
@@ -767,8 +820,9 @@ function maybeResolveGuard(state: GameStateV12): void {
         const miss = p.hand.some((c) => c.number === drawn.number);
         if (!miss) p.outBonus += V12_ADD_BONUS;
         results.push({ ...common, outcome: miss ? 'outMiss' : 'outBonus' });
-      } else if (v12Clashes(p, drawn.number) && tryPardon(state, p, drawn)) {
-        results.push({ ...common, outcome: 'pardoned' });
+      } else if (v12Clashes(p, drawn.number) && !p.pardonUsed) {
+        state.pardonQueue.push({ playerId: id, card: drawn, cause: p.hand.some((c) => c.number === drawn.number) ? 'hand' : 'field', from: 'guard', resultIndex: results.length });
+        results.push({ ...common, outcome: 'out' });
       } else if (v12Clashes(p, drawn.number)) {
         state.discard.push(drawn);
         results.push({ ...common, outcome: 'out', lostYears: bust(state, p) });
@@ -788,8 +842,9 @@ function maybeResolveGuard(state: GameStateV12): void {
       } else if (ch.kept !== true) {
         state.discard.push(drawn);
         results.push({ ...common, outcome: 'discarded' });
-      } else if (v12Clashes(p, drawn.number) && tryPardon(state, p, drawn)) {
-        results.push({ ...common, outcome: 'pardoned' });
+      } else if (v12Clashes(p, drawn.number) && !p.pardonUsed) {
+        state.pardonQueue.push({ playerId: id, card: drawn, cause: p.hand.some((c) => c.number === drawn.number) ? 'hand' : 'field', from: 'guard', resultIndex: results.length });
+        results.push({ ...common, outcome: 'out' });
       } else if (v12Clashes(p, drawn.number)) {
         state.discard.push(drawn);
         results.push({ ...common, outcome: 'out', lostYears: bust(state, p) });
@@ -808,12 +863,23 @@ function maybeResolveGuard(state: GameStateV12): void {
       results.push({ ...base, joined: true, paid, guess: ch.guess, outcome: success ? 'escaped' : 'failed' });
     }
   }
-  const record: V12GuardRecord = { roundNo: state.roundNo, kind: g.kind, drawerId: g.drawerId, deck: g.deck, results };
+  state.guard = null;
+  state.guardFinish = { kind: g.kind, drawerId: g.drawerId, deck: g.deck, results };
+  // みのがし札の答え待ちがあれば、そろってからまとめる。
+  if (state.pardonQueue.some((a) => a.from === 'guard')) return;
+  finishGuard(state);
+}
+
+/** 看守イベントの結果をまとめて公開し、引いた人の手番を終える。 */
+function finishGuard(state: GameStateV12): void {
+  const f = state.guardFinish;
+  if (f === null) return;
+  state.guardFinish = null;
+  const record: V12GuardRecord = { roundNo: state.roundNo, kind: f.kind, drawerId: f.drawerId, deck: f.deck, results: f.results };
   state.lastGuard = record;
   state.events.push({ kind: 'guard', seq: ++state.eventSeq, record });
-  state.guard = null;
   state.phase = 'round_active';
-  afterAction(state, g.drawerId);
+  afterAction(state, f.drawerId);
 }
 
 // ---------------------------------------------------------------------------

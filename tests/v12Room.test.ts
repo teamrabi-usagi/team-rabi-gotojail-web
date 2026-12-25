@@ -48,6 +48,9 @@ describe('server: a ver12 game with 1 human + 2 CPUs over sockets', () => {
         }
         const firstDeck = (['light', 'normal', 'heavy'] as const).find((d) => v.deckCounts[d] > 0) ?? null;
         if (v.phase === 'game_end') resolve(v);
+        else if (v.pardonAsk !== null) {
+          if (v.pardonAsk.playerId === me) client.emit('v12:pardon', { use: false });
+        }
         else if (v.phase === 'guard' && v.guard !== null && v.guard.eligibleIds.includes(me) && !v.guard.doneIds.includes(me)) {
           if (v.guard.kind === 'add') client.emit('v12:guardAdd', { deck: null });
           else if (v.guard.kind === 'swap') client.emit('v12:guardSwap', { deck: null });

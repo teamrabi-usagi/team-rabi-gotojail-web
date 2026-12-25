@@ -179,6 +179,8 @@ export interface ClientToServerEvents {
   'v12:place': (payload: { toId: string | null }) => void;
   /** ver12: 止める。 */
   'v12:stop': () => void;
+  /** ver12: アウトになる瞬間に、みのがし札を使うか(false は使わずアウト)。 */
+  'v12:pardon': (payload: { use: boolean }) => void;
   /** ver12: アウトした直後の言い当て(数字2つ)。guess=null はパス。 */
   'v12:challenge': (payload: { guess: number[] | null }) => void;
   /** ver12 看守①罪の上乗せ: 参加する山(null は参加しない)。 */

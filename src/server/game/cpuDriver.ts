@@ -121,6 +121,9 @@ export function startCpuDriver(
       case 'stop':
         ok = gameManager.stopV12(room, cpu.id).ok;
         break;
+      case 'pardon':
+        ok = gameManager.pardonV12(room, cpu.id, action.use).ok;
+        break;
       case 'challenge':
         ok = gameManager.challengeV12(room, cpu.id, action.guess).ok;
         break;
