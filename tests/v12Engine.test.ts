@@ -108,25 +108,28 @@ describe('ver12 turns', () => {
     expect(v12ChallengerId(state)).toBe('a');
   });
 
-  it('sharing gives ★1 to both; a received (sideways) card never causes an out, but an own upright one does', () => {
+  it('sharing gives ★1 to both; placing a number you received sideways (or placed upright) is an out', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { heavy: [card(15), card(15), card(15)] });
+    setup(state, HANDS, { heavy: [card(13), card(15), card(15)] });
     drawV12(state, 'a', 'heavy');
     expect(placeV12(state, 'a', 'b').ok).toBe(true);
     expect(state.players.a!.tokens).toBe(1);
     expect(v12RoundYears(state.players.a!)).toBe(1);
     expect(v12RoundYears(state.players.b!)).toBe(1);
     expect(state.players.b!.received).toBe(1);
-    drawV12(state, 'b', 'heavy'); // 15 を自分に → 渡された15があってもアウトにならない
-    placeV12(state, 'b', null);
-    expect(state.players.b!.status).toBe('active');
-    expect(v12RoundYears(state.players.b!)).toBe(1 + 4);
-    stopV12(state, 'c');
-    stopV12(state, 'a');
-    drawV12(state, 'b', 'heavy'); // もう1枚の15 → 自分で縦に置いた15とかぶってアウト
+    drawV12(state, 'b', 'heavy'); // 15 を自分に → 横向きに渡された15とかぶってアウト
     placeV12(state, 'b', null);
     expect(state.players.b!.status).toBe('out');
     expect(state.events.at(-1)).toMatchObject({ result: 'out', cause: 'field' });
+    challengeV12(state, 'b', null);
+    // 縦に置いた札とかぶってもアウト
+    drawV12(state, 'c', 'heavy'); // 13
+    placeV12(state, 'c', null);
+    state.decks.heavy.push(card(13));
+    stopV12(state, 'a');
+    drawV12(state, 'c', 'heavy'); // もう1枚の13
+    placeV12(state, 'c', null);
+    expect(state.players.c!.status).toBe('out');
   });
 
   it('a number the receiver has (hand, upright or sideways field card) cannot be shared (no special out); only players still in', () => {
@@ -147,7 +150,7 @@ describe('ver12 turns', () => {
     expect(placeV12(state, 'b', null).ok).toBe(true); // 自分に置くしかない
     stopV12(state, 'c');
     stopV12(state, 'a');
-    state.decks.heavy.push(card(14));
+    state.decks.heavy.push(card(13));
     drawV12(state, 'b', 'heavy');
     expect(v12BalanceTargets(state, 'b')).toEqual([]); // 止めた a・c には渡せない
     expect(placeV12(state, 'b', 'c')).toMatchObject({ ok: false, code: 'INVALID_TARGET' });

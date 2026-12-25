@@ -1,6 +1,6 @@
 /**
  * ver12(3つの山札)のゲーム画面。サーバーから届く本人視点のビュー(`v12:view`)だけで描く。
- * - 3つの山札の残り枚数、他の人の手札(自分のは裏)、各自の場(渡された札は横向き。アウトの原因にならない)。
+ * - 3つの山札の残り枚数、他の人の手札(自分のは裏)、各自の場(渡された札は横向き。同じ数字を置けばアウト)。
  * - 手番: 「止める」か「好きな山から1枚引く」。引いたら「自分の場に置く」か「○○に山分け」(捨てられない)。
  * - 看守札: 「看守が来た!」→ 看守イベント山から引いたイベントを全員に出す。①②③の参加(①は何も払わず、引いた札はせーので一斉にオープン)・②③の捨てる札と山は各自が選ぶ。
  *   ①は場の札を捨てずに誰でも(アウトした人も)参加できる。②③は場の札を1枚選んで捨てて参加。結果は全員にまとめて見せる。
@@ -211,9 +211,9 @@ function eventText(view: V12View, ctx: V12Context, e: V12Event): string {
         case 'safe':
           return `${name}が ${cardName(e.card)} を自分の場に置いた(+★${e.card.stars})`;
         case 'pardoned':
-          return `🙈 ${name}が ${cardName(e.card)} を自分の場に置いたが、${e.cause === 'hand' ? '手札' : '自分で置いた札'}と同じ数字 → 1回目なので見逃し(札は捨てる。${deckLabel(e.card.deck)}はこの回戦もう引けない)`;
+          return `🙈 ${name}が ${cardName(e.card)} を自分の場に置いたが、${e.cause === 'hand' ? '手札' : '場の札'}と同じ数字 → 1回目なので見逃し(札は捨てる。${deckLabel(e.card.deck)}はこの回戦もう引けない)`;
         case 'out':
-          return `📣 ${name}が ${cardName(e.card)} を自分の場に置いてアウト!(${e.cause === 'hand' ? '手札' : '自分で置いた札'}に同じ数字。★${e.lostYears}を失った)`;
+          return `📣 ${name}が ${cardName(e.card)} を自分の場に置いてアウト!(${e.cause === 'hand' ? '手札' : '場の札'}に同じ数字。★${e.lostYears}を失った)`;
       }
       return '';
     }
@@ -261,7 +261,7 @@ function deckStrip(view: V12View): HTMLElement {
     el(
       'div',
       'v10-comp-note',
-      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。相手の手札か場と同じ数字は渡せない)。山分けはお互い★${V12_SHARE}。渡された札はアウトの原因にならない。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③罪の取引)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。${view.pardonEnabled ? '' : '3回戦は★×2。'}同点は手錠が外れている人の勝ち。${view.pardonEnabled ? '2〜3人なので、各回戦1回目のアウトは見逃し(札は捨て、その山はその回戦もう引けない)。' : ''}`,
+      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。相手の手札か場と同じ数字は渡せない)。山分けはお互い★${V12_SHARE}。自分の場の札(横向きに渡された札も)と同じ数字を置いたらアウト。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③罪の取引)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。${view.pardonEnabled ? '' : '3回戦は★×2。'}同点は手錠が外れている人の勝ち。${view.pardonEnabled ? '2〜3人なので、各回戦1回目のアウトは見逃し(札は捨て、その山はその回戦もう引けない)。' : ''}`,
     ),
   );
   return strip;
@@ -404,7 +404,7 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
         const row = el('div', 'v11-pending');
         row.appendChild(cardEl(drawn, { size: 'big', note: g.mine?.paid ? `捨てた札: ${g.mine.paid.number}` : '' }));
         const opts = el('div', 'v11-place-options');
-        const keep = el('button', '', `自分の場に置く(+★${drawn.stars}。手札か縦の札に${drawn.number}があればアウト)`);
+        const keep = el('button', '', `自分の場に置く(+★${drawn.stars}。手札か場に${drawn.number}があればアウト)`);
         keep.addEventListener('click', () => callbacks.onGuardSwapKeep(true));
         const drop = el('button', 'secondary', '伏せたまま捨てる');
         drop.addEventListener('click', () => callbacks.onGuardSwapKeep(false));
@@ -458,7 +458,7 @@ function actionPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): H
   body.appendChild(cardEl(card, { size: 'big' }));
   if (mine) {
     const opts = el('div', 'v11-place-options');
-    const self = el('button', '', `自分の場に置く(+★${card.stars}。手札か自分で置いた札に${card.number}があればアウト)`);
+    const self = el('button', '', `自分の場に置く(+★${card.stars}。手札か場(横の札も)に${card.number}があればアウト)`);
     self.addEventListener('click', () => callbacks.onPlace(null));
     opts.appendChild(self);
     for (const p of view.players) {

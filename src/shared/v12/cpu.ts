@@ -61,9 +61,9 @@ export function v12HandRisk(view: V12View, me: V12PlayerView, n: number, unseen:
   return total === 0 ? 0 : (unseen[n] ?? 0) / total;
 }
 
-/** 自分の場に置いたときの危険(手札か、自分で縦に置いた札と同じ数字。渡された札は数えない)。 */
+/** 自分の場に置いたときの危険(手札か、自分の場の札と同じ数字。縦の札も横向きの札も数える)。 */
 function selfRisk(view: V12View, me: V12PlayerView, n: number, unseen: readonly number[]): number {
-  if (me.field.some((f) => f.fromId === null && f.card.number === n)) return 1;
+  if (me.field.some((f) => f.card.number === n)) return 1;
   return v12HandRisk(view, me, n, unseen);
 }
 
