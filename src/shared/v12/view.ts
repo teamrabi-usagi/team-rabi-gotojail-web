@@ -1,7 +1,6 @@
 /**
  * ver12 の本人視点のビュー。ソケットごとに個別に送る。
  * - 手札は本人の分だけ隠す(回戦中は枚数だけ)。止めたか、アウトして言い当て(またはパス)が済んだらオープン。
- * - 自分だけ知っている札は本人にだけ見せる(回戦が終わったら全員に)。
  * - 看守のイベント中の各自の選び(引いた札など)は本人にだけ。結果は全員が選び終わってから lastGuard で全員に。
  */
 
@@ -9,9 +8,9 @@ import {
   v12BalanceTargets,
   v12ChallengerId,
   v12FinalScore,
+  v12PardonEnabled,
   v12RoundMultiplier,
   v12RoundYears,
-  v12SafeGiveTargets,
   v12TurnPlayerId,
   V12_DECK_IDS,
   type GameStateV12,
@@ -32,12 +31,14 @@ export interface V12PlayerView {
   readonly handCount: number;
   /** 本人の回戦中の手札は null(見えない)。 */
   readonly hand: readonly V12Card[] | null;
-  /** 自分だけ知っている札(本人にだけ。取っていれば secretTaken=true)。 */
-  readonly secret: V12Card | null;
-  readonly secretTaken: boolean;
   readonly field: readonly V12FieldCard[];
   readonly tokens: number;
+  /** アウト中に①罪の上乗せで得た★。 */
+  readonly outBonus: number;
   readonly received: number;
+  /** 2〜3人の見逃しをこの回戦で使ったか / 引けなくなった山。 */
+  readonly pardonUsed: boolean;
+  readonly blockedDeck: V12DeckId | null;
   readonly handcuffed: boolean;
   readonly roundYears: number;
   readonly roundScores: readonly number[];
@@ -62,13 +63,16 @@ export interface V12View {
   readonly phase: V12Phase;
   readonly roundNo: number;
   readonly roundMultiplier: number;
+  /** 2〜3人の「見逃し」があるゲームか。 */
+  readonly pardonEnabled: boolean;
   readonly deckCounts: Readonly<Record<V12DeckId, number>>;
   readonly turnPlayerId: string | null;
   readonly challengerId: string | null;
   readonly pendingCard: V12Card | null;
-  /** 手番の人が引いた札について: 枚数の差の条件で渡せる相手 / そのうち同じ数字が無い(安全な)相手。 */
+  /** 手番の人が引いた札を渡せる相手(まだ続けている人で、渡された枚数の差の条件を満たす人。数字は問わない)。 */
   readonly balanceTargets: readonly string[];
-  readonly safeGiveTargets: readonly string[];
+  /** 看守イベント山の残り枚数。 */
+  readonly eventDeckCount: number;
   readonly guard: V12GuardView | null;
   readonly lastGuard: V12GuardRecord | null;
   readonly players: readonly V12PlayerView[];
@@ -81,7 +85,7 @@ export interface V12View {
 }
 
 export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View {
-  const inRound = state.phase === 'secret' || state.phase === 'round_active' || state.phase === 'guard';
+  const inRound = state.phase === 'round_active' || state.phase === 'guard';
   const turn = state.currentTurnId;
   const g = state.guard;
   const mine = g?.choices[viewerPlayerId];
@@ -92,12 +96,13 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
     phase: state.phase,
     roundNo: state.roundNo,
     roundMultiplier: v12RoundMultiplier(state.roundNo),
+    pardonEnabled: v12PardonEnabled(state),
     deckCounts: Object.fromEntries(V12_DECK_IDS.map((d) => [d, state.decks[d].length])) as Record<V12DeckId, number>,
     turnPlayerId: v12TurnPlayerId(state),
     challengerId: v12ChallengerId(state),
     pendingCard: state.pendingCard,
     balanceTargets: state.pendingCard !== null && turn !== null ? v12BalanceTargets(state, turn) : [],
-    safeGiveTargets: state.pendingCard !== null && turn !== null ? v12SafeGiveTargets(state, turn, state.pendingCard) : [],
+    eventDeckCount: state.eventDeck.length,
     guard:
       g === null
         ? null
@@ -119,11 +124,12 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
         status: p.status,
         handCount: p.hand.length,
         hand: handHidden ? null : p.hand,
-        secret: own || !inRound ? p.secret : null,
-        secretTaken: p.secret !== null,
         field: p.field,
         tokens: p.tokens,
+        outBonus: p.outBonus,
         received: p.received,
+        pardonUsed: p.pardonUsed,
+        blockedDeck: p.blockedDeck,
         handcuffed: p.handcuffed,
         roundYears: v12RoundYears(p),
         roundScores: p.roundScores,

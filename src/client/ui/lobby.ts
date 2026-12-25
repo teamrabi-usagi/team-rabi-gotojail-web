@@ -92,7 +92,7 @@ const V11_NOTE =
   '2〜6人。手札3枚は自分だけ見えない(他の人には見える。回戦のあいだ固定)。手番に「止める」か「山札から1枚引く」。引いた札は、自分の手元に置く(★がまるごと点。自分の手札か手元と同じ数字ならアウトで、その回の★を全部失う)か、まだ残っている人に渡して山分け(相手と自分が山分けの★をもらう。相手の手札・手元と同じ数字は渡せない。いつでも捨ててもよい(★なし))。アウトした時に手札3枚の数字を言い、2つ以上合えば手錠が外れてゲーム終了時に★合計+★5。3回戦の合計で勝負(3回戦だけ★×2。手錠の+★5は倍にしない)。';
 
 const V12_NOTE =
-  '3〜6人。山札は3つ(軽い山1〜6各3枚★2・ふつうの山7〜11各4枚★3・重い山12〜15各6枚★4)。各山から1枚ずつの手札3枚は自分だけ見えない。回戦の始めに好きな山から「自分だけ知っている札」を1枚取る。手番に「止める」か「好きな山から1枚引く」。引いた札は、自分の場に置く(山の★。自分の手札か場と同じ数字ならアウト)・他の人の場に山分け(お互い★1。相手の手札か場と同じ数字を渡すと自分が特殊アウト。渡された枚数の差は1枚まで)のどちらか(捨てることはできない。渡せる相手がいなければ自分の場に置くしかない)。各山に看守札(①罪の上乗せ②罪の交換③脱獄の企て)が1枚ずつ。アウトしたら手札の数字を2つ当てれば手錠が外れる(ゲーム終了時★7、倍にしない)。3回戦、3回戦だけ★×2。仮決め: 看守で払う札は場の★が一番低い札、看守のイベント中に出た看守札は捨てて引き直し。';
+  '2〜6人(2〜3人は各回戦1回目のアウトを見逃し: 札は捨て、その山はその回戦もう引けない)。山札は3つ(軽い山1〜6各3枚★2・ふつうの山7〜11各4枚★3・重い山12〜15各6枚★4)。各山から1枚ずつの手札3枚は自分だけ見えない。手番に「止める」か「好きな山から1枚引く」。引いた札は、自分の場に置く(山の★。自分の手札か場と同じ数字ならアウト)・まだ続けている他の人の場に山分け(お互い★1。どの数字でも渡せる。渡された札はアウトの原因にならない。渡された枚数の差は1枚まで)のどちらか(捨てることはできない。渡せる相手がいなければ自分の場に置くしかない)。各山に看守札が1枚ずつ。めくると看守イベント山(①罪の上乗せ②罪の交換③脱獄の企て)から1枚引いてそのイベントが起きる(①はアウトした人も参加できる)。アウトしたら手札の数字を2つ当てれば手錠が外れる(ゲーム終了時★7、倍にしない)。3回戦、3回戦だけ★×2。同点は手錠が外れている人の勝ち。最初にアウトした人が次の回戦のスタート。仮決め: 看守で払う札は場の★が一番低い札、看守のイベント中に出た看守札は捨てて引き直し。';
 
 const RULES_LABELS: Readonly<Record<RulesVersion, string>> = {
   6: 'ver6(ボムとチャンス)',
@@ -191,11 +191,11 @@ export function renderWaitingRoom(
   countLabel.textContent = `${room.players.length} / ${room.maxPlayers}人 (最低${room.minPlayers}人)`;
   panel.appendChild(countLabel);
 
-  if (room.players.length > 0 && room.players.length < OFFICIAL_MIN_PLAYERS && room.rulesVersion !== 10 && room.rulesVersion !== 11) {
+  if (room.players.length > 0 && room.players.length < OFFICIAL_MIN_PLAYERS && room.rulesVersion !== 10 && room.rulesVersion !== 11 && room.rulesVersion !== 12) {
     const note = document.createElement('div');
     note.className = 'lobby-note';
     note.textContent =
-      room.rulesVersion === 9 || room.rulesVersion === 12
+      room.rulesVersion === 9
         ? `ver${room.rulesVersion}は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人で遊びます。CPUを足すか、他の人を待ってください。`
         : room.rulesVersion === 7
         ? `正式な人数は${OFFICIAL_MIN_PLAYERS}〜${room.maxPlayers}人です。2人でも遊べます(おまけ)。`
@@ -266,7 +266,7 @@ export function renderWaitingRoom(
 
     const startButton = document.createElement('button');
     startButton.textContent = 'ゲームを開始する';
-    startButton.disabled = room.players.length < (room.rulesVersion === 9 || room.rulesVersion === 12 ? OFFICIAL_MIN_PLAYERS : room.minPlayers);
+    startButton.disabled = room.players.length < (room.rulesVersion === 9 ? OFFICIAL_MIN_PLAYERS : room.minPlayers);
     startButton.addEventListener('click', () => {
       callbacks.onStart();
     });

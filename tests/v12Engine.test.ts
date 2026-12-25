@@ -9,7 +9,6 @@ import {
   guardEscapeV12,
   guardKeepV12,
   guardSwapV12,
-  pickSecretV12,
   placeV12,
   stopV12,
   V12_TOTAL_ROUNDS,
@@ -21,6 +20,7 @@ import {
   v12GuessHits,
   v12RoundYears,
   v12TurnPlayerId,
+  v12Winners,
   type GameStateV12,
   type V12Card,
   type V12DeckId,
@@ -34,60 +34,59 @@ import { seededRng } from './rng.js';
 let nextId = 5000;
 function card(n: number): V12Card {
   const d = v12DeckOfNumber(n);
-  return { id: nextId++, deck: d.id, number: n, stars: d.stars, guard: null };
+  return { id: nextId++, deck: d.id, number: n, stars: d.stars, guard: false };
 }
-function guardCard(kind: V12GuardKind, deck: V12DeckId): V12Card {
-  return { id: nextId++, deck, number: 0, stars: 0, guard: kind };
+function guardCard(deck: V12DeckId): V12Card {
+  return { id: nextId++, deck, number: 0, stars: 0, guard: true };
 }
 
-/** 全員が自分だけ知っている札を取って、手番に入った状態にする。 */
 function started(ids: string[], seed = 1): GameStateV12 {
-  const rng = seededRng(seed);
-  const state = createGameStateV12(ids, rng);
-  for (const id of ids) expect(pickSecretV12(state, id, 'light', rng).ok).toBe(true);
+  const state = createGameStateV12(ids, seededRng(seed));
   expect(state.phase).toBe('round_active');
   return state;
 }
 
-/** 手札と山札を差し替える(山札は末尾から引く)。看守札は入れない。 */
-function setup(state: GameStateV12, hands: Record<string, number[]>, decks: Partial<Record<V12DeckId, V12Card[]>> = {}): void {
+/**
+ * 手札と山札を差し替える(山札は末尾から引く)。看守札は入れない。events で看守イベント山(末尾から引く)も差し替える。
+ * 2〜3人の見逃しはここでは使い済みにする(見逃しのテストでは pardon=true)。
+ */
+function setup(
+  state: GameStateV12,
+  hands: Record<string, number[]>,
+  decks: Partial<Record<V12DeckId, V12Card[]>> = {},
+  events: V12GuardKind[] = ['add', 'swap', 'escape'],
+  pardon = false,
+): void {
   for (const [id, ns] of Object.entries(hands)) state.players[id]!.hand = ns.map(card);
+  for (const p of Object.values(state.players)) p.pardonUsed = !pardon;
   state.decks = {
     light: decks.light ?? [card(1), card(2)],
     normal: decks.normal ?? [card(7), card(8)],
     heavy: decks.heavy ?? [card(12), card(13)],
   };
+  state.eventDeck = [...events];
 }
 
 const HANDS = { a: [1, 7, 12], b: [2, 8, 13], c: [3, 9, 14] };
 
 describe('ver12 setup', () => {
-  it('3 decks (18/20/24 = 62 cards), one hand card from each deck, secret card, then one guard per deck', () => {
+  it('3 decks (18/20/24 = 62 cards), one hand card from each deck, one guard per deck, and a 3-card event deck', () => {
     const decks = buildV12NumberDecks();
     expect([decks.light.length, decks.normal.length, decks.heavy.length]).toEqual([18, 20, 24]);
-    const rng = seededRng(3);
-    const state = createGameStateV12(['a', 'b', 'c'], rng);
-    expect(state.phase).toBe('secret');
+    const state = createGameStateV12(['a', 'b', 'c'], seededRng(3));
+    expect(state.phase).toBe('round_active'); // 自分だけ知っている札の準備はない
     for (const id of ['a', 'b', 'c']) {
       expect(state.players[id]!.hand.map((c) => c.deck)).toEqual(['light', 'normal', 'heavy']);
     }
-    expect(drawV12(state, 'a', 'light')).toMatchObject({ ok: false, code: 'INVALID_PHASE' });
-    pickSecretV12(state, 'a', 'heavy', rng);
-    expect(toV12View(state, 'a').players[0]!.secret).not.toBeNull();
-    expect(toV12View(state, 'b').players[0]!.secret).toBeNull(); // 他の人には見えない
-    pickSecretV12(state, 'b', 'light', rng);
-    pickSecretV12(state, 'c', 'normal', rng);
-    expect(state.phase).toBe('round_active');
-    const guards = (['light', 'normal', 'heavy'] as const).map((d) => state.decks[d].filter((c) => c.guard !== null).length);
+    const guards = (['light', 'normal', 'heavy'] as const).map((d) => state.decks[d].filter((c) => c.guard).length);
     expect(guards).toEqual([1, 1, 1]);
-    const kinds = (['light', 'normal', 'heavy'] as const).flatMap((d) => state.decks[d].filter((c) => c.guard !== null).map((c) => c.guard));
-    expect([...kinds].sort()).toEqual(['add', 'escape', 'swap']);
-    expect(state.decks.light.length + state.decks.normal.length + state.decks.heavy.length).toBe(62 - 9 - 3 + 3);
+    expect([...state.eventDeck].sort()).toEqual(['add', 'escape', 'swap']);
+    expect(state.decks.light.length + state.decks.normal.length + state.decks.heavy.length).toBe(62 - 9 + 3);
   });
 });
 
 describe('ver12 turns', () => {
-  it('placing on yourself: the deck ★; same number in hand or field is out', () => {
+  it('placing on yourself: the deck ★; same number in hand or an own (upright) card is out', () => {
     const state = started(['a', 'b', 'c']);
     setup(state, HANDS, { heavy: [card(14), card(15)] });
     drawV12(state, 'a', 'heavy'); // 15
@@ -107,30 +106,39 @@ describe('ver12 turns', () => {
     expect(v12ChallengerId(state)).toBe('a');
   });
 
-  it('sharing gives ★1 to both; a received card counts as that player\'s field number', () => {
+  it('sharing gives ★1 to both; a received (sideways) card never causes an out, but an own upright one does', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { heavy: [card(15), card(15)] });
+    setup(state, HANDS, { heavy: [card(15), card(15), card(15)] });
     drawV12(state, 'a', 'heavy');
     expect(placeV12(state, 'a', 'b').ok).toBe(true);
     expect(state.players.a!.tokens).toBe(1);
     expect(v12RoundYears(state.players.a!)).toBe(1);
     expect(v12RoundYears(state.players.b!)).toBe(1);
     expect(state.players.b!.received).toBe(1);
-    drawV12(state, 'b', 'heavy'); // もう1枚の15 を自分に → 渡された15とかぶってアウト
+    drawV12(state, 'b', 'heavy'); // 15 を自分に → 渡された15があってもアウトにならない
+    placeV12(state, 'b', null);
+    expect(state.players.b!.status).toBe('active');
+    expect(v12RoundYears(state.players.b!)).toBe(1 + 4);
+    stopV12(state, 'c');
+    stopV12(state, 'a');
+    drawV12(state, 'b', 'heavy'); // もう1枚の15 → 自分で縦に置いた15とかぶってアウト
     placeV12(state, 'b', null);
     expect(state.players.b!.status).toBe('out');
     expect(state.events.at(-1)).toMatchObject({ result: 'out', cause: 'field' });
   });
 
-  it('giving a number the receiver has (hand or field) is a special out for the giver', () => {
+  it('any number can be shared (no special out), only to players still in', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { heavy: [card(13)] });
-    state.players.a!.field = [{ card: card(7), fromId: null, bonus: 0 }];
-    drawV12(state, 'a', 'heavy'); // 13 は b の手札にある
+    setup(state, HANDS, { heavy: [card(13), card(13)] });
+    drawV12(state, 'a', 'heavy'); // 13 は b の手札にある → それでも渡せる
     expect(placeV12(state, 'a', 'b').ok).toBe(true);
-    expect(state.players.a!.status).toBe('out');
-    expect(state.players.b!.field).toEqual([]);
-    expect(state.events.at(-1)).toMatchObject({ result: 'specialOut', cause: 'special', lostYears: 3 });
+    expect(state.players.a!.status).toBe('active');
+    expect(state.players.b!.field.map((f) => f.card.number)).toEqual([13]);
+    expect(state.events.at(-1)).toMatchObject({ result: 'given', toId: 'b' });
+    stopV12(state, 'b');
+    drawV12(state, 'c', 'heavy');
+    expect(v12BalanceTargets(state, 'c')).toEqual(['a']); // 止めた b には渡せない
+    expect(placeV12(state, 'c', 'b')).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
   });
 
   it('received counts may differ by at most 1 (among players still in, not counting the giver)', () => {
@@ -152,56 +160,89 @@ describe('ver12 turns', () => {
     expect(placeV12(state, 'a', 'd')).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
   });
 
-  it('a drawn card cannot be discarded: place or share only; with nobody to share with, you must place it (even into an out)', () => {
+  it('a drawn card cannot be discarded; with nobody left to share with, you must place it (even into an out)', () => {
     const state = started(['a', 'b', 'c']);
     setup(state, HANDS, { light: [card(5), card(1)], normal: [], heavy: [] });
-    state.players.b!.field = [{ card: card(1), fromId: null, bonus: 0 }];
-    state.players.c!.hand = [card(1), card(9), card(14)];
-    drawV12(state, 'a', 'light'); // 1: a の手札にある。b は場に1、c は手札に1 → 渡せる相手なし
+    state.players.b!.status = 'stopped';
+    state.players.c!.status = 'stopped';
+    drawV12(state, 'a', 'light'); // 1: a の手札にある。ほかに続けている人がいない
     expect(stopV12(state, 'a')).toMatchObject({ ok: false, code: 'MUST_PLACE' });
-    expect(drawV12(state, 'a', 'light')).toMatchObject({ ok: false, code: 'MUST_PLACE' });
     const view = toV12View(state, 'a');
-    expect(view.safeGiveTargets).toEqual([]);
+    expect(view.balanceTargets).toEqual([]);
     for (const level of ['easy', 'normal', 'hard'] as const) {
       expect(decideV12CpuAction({ playerId: 'a', level, view, rng: seededRng(2) })).toEqual({ type: 'place', toId: null });
     }
     expect(placeV12(state, 'a', null).ok).toBe(true);
     expect(state.players.a!.status).toBe('out');
-    challengeV12(state, 'a', null);
-    drawV12(state, 'b', 'light'); // 最後の1枚 → 山札が全部尽きて回戦終了
-    placeV12(state, 'b', 'c');
-    expect(state.phase).toBe('round_end');
   });
 });
 
-describe('ver12 guards', () => {
-  it('① add: pay the lowest field card, draw, keep → ★ + 2 (or out on the same number); others may pass', () => {
+describe('ver12 guards (guard card → draw from the event deck)', () => {
+  it('each guard card draws the next event; the 3 events of a round never repeat', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { light: [card(4), guardCard('add', 'light')], heavy: [card(15), card(14)] });
+    setup(state, HANDS, { light: [guardCard('light')], normal: [guardCard('normal')], heavy: [guardCard('heavy')] }, ['escape', 'swap', 'add']);
+    const kinds: V12GuardKind[] = [];
+    for (const [id, deck] of [['a', 'light'], ['b', 'normal'], ['c', 'heavy']] as const) {
+      expect(drawV12(state, id, deck).ok).toBe(true);
+      if (state.guard !== null) {
+        kinds.push(state.guard.kind);
+        for (const e of state.guard.eligibleIds) {
+          if (state.guard?.kind === 'add') guardAddJoinV12(state, e, null);
+          else if (state.guard?.kind === 'swap') guardSwapV12(state, e, null);
+          else if (state.guard?.kind === 'escape') guardEscapeV12(state, e, null);
+        }
+      } else {
+        kinds.push(state.lastGuard!.kind);
+      }
+    }
+    expect(kinds).toEqual(['add', 'swap', 'escape']);
+    expect(state.eventDeck).toEqual([]);
+  });
+
+  it('① add: pay the lowest field card, draw, keep → ★ + 2; an out player joins without paying and scores ★2 if it is not in their hand', () => {
+    const state = started(['a', 'b', 'c', 'd']);
+    setup(state, { ...HANDS, d: [4, 10, 15] }, { light: [card(4), guardCard('light')], heavy: [card(15), card(14)], normal: [card(10), card(11)] }, ['add']);
     state.players.a!.field = [{ card: card(9), fromId: null, bonus: 0 }, { card: card(10), fromId: 'c', bonus: 0 }];
     state.players.b!.field = [{ card: card(11), fromId: null, bonus: 0 }];
+    state.players.d!.status = 'out'; // アウト中(場は空)
     // c は場が空なので参加できない
     drawV12(state, 'a', 'light');
     expect(state.phase).toBe('guard');
-    expect(state.guard!.eligibleIds).toEqual(['a', 'b']);
+    expect(state.guard!.kind).toBe('add');
+    expect(state.guard!.eligibleIds).toEqual(['a', 'b', 'd']);
     expect(guardAddJoinV12(state, 'c', 'heavy')).toMatchObject({ ok: false, code: 'NOT_ELIGIBLE' });
     expect(guardAddJoinV12(state, 'a', 'heavy').ok).toBe(true); // 14 を引く。払うのは渡された10(★1)
     expect(toV12View(state, 'a').guard!.mine!.drawn!.number).toBe(14);
     expect(toV12View(state, 'b').guard!.mine!.drawn).toBeNull(); // 他人の引いた札は見えない
     expect(guardKeepV12(state, 'a', true).ok).toBe(true);
     expect(guardAddJoinV12(state, 'b', null).ok).toBe(true); // 参加しない
+    expect(guardAddJoinV12(state, 'd', 'normal').ok).toBe(true); // 11(d の手札にない)
+    expect(state.guard!.choices.d!.paid).toBeNull(); // 払わない
+    expect(guardKeepV12(state, 'd', true).ok).toBe(true);
     expect(state.phase).toBe('round_active');
     expect(state.players.a!.field.map((f) => f.card.number)).toEqual([9, 14]);
     expect(v12RoundYears(state.players.a!)).toBe(3 + 4 + 2);
-    const rec = state.lastGuard!;
-    expect(rec.kind).toBe('add');
-    expect(rec.results.map((r) => r.outcome)).toEqual(['safe', 'pass']);
+    expect(state.players.d!.field).toEqual([]); // アウト中なので場には置かない
+    expect(v12RoundYears(state.players.d!)).toBe(2);
+    expect(state.lastGuard!.results.map((r) => r.outcome)).toEqual(['safe', 'pass', 'outBonus']);
     expect(v12TurnPlayerId(state)).toBe('b'); // 引いた人の手番はイベントで終わる
   });
 
-  it('② swap: everyone in drops the lowest field card and blindly places a card from a deck they pick', () => {
+  it('① add: an out player who reveals a hand number gets nothing', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { light: [card(5), guardCard('swap', 'light')], normal: [card(10)], heavy: [card(13), card(15)] });
+    setup(state, HANDS, { light: [guardCard('light')], heavy: [card(14)] }, ['add']);
+    state.players.c!.status = 'out';
+    drawV12(state, 'a', 'light');
+    expect(state.guard!.eligibleIds).toEqual(['c']);
+    guardAddJoinV12(state, 'c', 'heavy'); // 14 は c の手札
+    guardKeepV12(state, 'c', true);
+    expect(state.lastGuard!.results[0]).toMatchObject({ outcome: 'outMiss' });
+    expect(v12RoundYears(state.players.c!)).toBe(0);
+  });
+
+  it('② swap: everyone still in drops the lowest field card and blindly places a card from a deck they pick', () => {
+    const state = started(['a', 'b', 'c']);
+    setup(state, HANDS, { light: [card(5), guardCard('light')], normal: [card(10)], heavy: [card(13), card(15)] }, ['swap']);
     state.players.a!.field = [{ card: card(9), fromId: null, bonus: 0 }, { card: card(4), fromId: null, bonus: 0 }];
     stopV12(state, 'a'); // a は止めたので対象外
     drawV12(state, 'b', 'light');
@@ -216,7 +257,7 @@ describe('ver12 guards', () => {
 
   it('② swap can make you out', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { light: [guardCard('swap', 'light')], heavy: [card(12)] });
+    setup(state, HANDS, { light: [guardCard('light')], heavy: [card(12)] }, ['swap']);
     state.players.a!.field = [{ card: card(9), fromId: null, bonus: 0 }, { card: card(5), fromId: null, bonus: 0 }];
     drawV12(state, 'a', 'light');
     guardSwapV12(state, 'a', 'heavy'); // 12 は a の手札 → アウト
@@ -229,7 +270,7 @@ describe('ver12 guards', () => {
 
   it('③ escape: pay a field card and name 2 hand numbers to remove the handcuff', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { normal: [card(10), guardCard('escape', 'normal')] });
+    setup(state, HANDS, { normal: [card(10), guardCard('normal')] }, ['escape']);
     state.players.a!.field = [{ card: card(5), fromId: null, bonus: 0 }];
     state.players.b!.field = [{ card: card(6), fromId: null, bonus: 0 }];
     state.players.c!.handcuffed = false; // 外れている人は参加できない
@@ -245,7 +286,63 @@ describe('ver12 guards', () => {
   });
 });
 
-describe('ver12 handcuff and scoring', () => {
+describe('ver12 pardon (2-3 players)', () => {
+  it('2 players can play; the first out of a round is pardoned (card discarded, turn ends, that deck is blocked), the second is an out', () => {
+    const state = started(['a', 'b']);
+    setup(state, { a: [1, 7, 12], b: [2, 8, 13] }, { light: [card(5), card(1)], normal: [card(10), card(7)], heavy: [card(14)] }, ['add'], true);
+    expect(toV12View(state, 'a').pardonEnabled).toBe(true);
+    drawV12(state, 'a', 'light'); // 1 は a の手札
+    expect(placeV12(state, 'a', null).ok).toBe(true);
+    expect(state.players.a!.status).toBe('active');
+    expect(state.players.a!.pardonUsed).toBe(true);
+    expect(state.players.a!.blockedDeck).toBe('light');
+    expect(state.discard.map((c) => c.number)).toEqual([1]);
+    expect(state.events.at(-1)).toMatchObject({ result: 'pardoned', cause: 'hand' });
+    expect(v12TurnPlayerId(state)).toBe('b'); // 手番は終わる
+    drawV12(state, 'b', 'heavy'); // 14
+    placeV12(state, 'b', null);
+    expect(drawV12(state, 'a', 'light')).toMatchObject({ ok: false, code: 'BLOCKED_DECK' });
+    drawV12(state, 'a', 'normal'); // 7 は a の手札 → 2回目はアウト
+    placeV12(state, 'a', null);
+    expect(state.players.a!.status).toBe('out');
+  });
+
+  it('the pardon also applies when an event places a card, and blocked decks cannot be chosen in events', () => {
+    const state = started(['a', 'b', 'c']);
+    setup(state, HANDS, { light: [guardCard('light')], heavy: [card(15), card(12)], normal: [card(11), card(10)] }, ['add', 'swap'], true);
+    state.players.a!.field = [{ card: card(9), fromId: null, bonus: 0 }, { card: card(5), fromId: null, bonus: 0 }];
+    expect(drawV12(state, 'b', 'light')).toMatchObject({ ok: false, code: 'NOT_YOUR_TURN' });
+    drawV12(state, 'a', 'light'); // 看守 → ②罪の交換
+    expect(state.guard!.kind).toBe('swap');
+    guardSwapV12(state, 'b', 'heavy'); // 解決は席順なので a が先に12、b は15
+    guardSwapV12(state, 'c', 'normal'); // 10
+    guardSwapV12(state, 'a', 'heavy'); // 12 は a の手札 → 見逃し
+    expect(state.players.a!.status).toBe('active');
+    expect(state.players.a!.blockedDeck).toBe('heavy');
+    expect(state.lastGuard!.results[0]).toMatchObject({ playerId: 'a', outcome: 'pardoned' });
+    expect(toV12View(state, 'a').players[0]).toMatchObject({ pardonUsed: true, blockedDeck: 'heavy' });
+  });
+
+  it('4 or more players get no pardon; the pardon resets each round', () => {
+    const four = started(['a', 'b', 'c', 'd']);
+    setup(four, { ...HANDS, d: [4, 10, 15] }, { light: [card(1)] }, ['add'], true);
+    expect(toV12View(four, 'a').pardonEnabled).toBe(false);
+    drawV12(four, 'a', 'light');
+    placeV12(four, 'a', null);
+    expect(four.players.a!.status).toBe('out');
+
+    const rng = seededRng(5);
+    const three = createGameStateV12(['a', 'b', 'c'], rng);
+    three.players.a!.pardonUsed = true;
+    three.players.a!.blockedDeck = 'light';
+    for (const id of ['a', 'b', 'c']) three.players[id]!.status = 'stopped';
+    three.phase = 'round_end';
+    advanceFromRoundEndV12(three, rng);
+    expect(three.players.a!).toMatchObject({ pardonUsed: false, blockedDeck: null });
+  });
+});
+
+describe('ver12 handcuff, scoring and start player', () => {
   it('challenge after out: 2 hand numbers remove the handcuff; stopping gives no chance', () => {
     expect(v12GuessHits([card(1), card(7), card(12)], [12, 1])).toBe(true);
     expect(v12GuessHits([card(1), card(7), card(12)], [1, 1])).toBe(false);
@@ -264,13 +361,13 @@ describe('ver12 handcuff and scoring', () => {
     expect(toV12View(state, 'c').players[2]!.hand).not.toBeNull(); // 答えたらオープン
   });
 
-  it('final = R1 + R2 + R3×2 + ★7 if uncuffed (not doubled)', () => {
+  it('final = R1 + R2 + R3×2 + ★7 if uncuffed (not doubled); start player rotates when nobody went out', () => {
     const rng = seededRng(9);
     const state = createGameStateV12(['a', 'b', 'c'], rng);
     for (let r = 1; r <= V12_TOTAL_ROUNDS; r++) {
-      for (const id of ['a', 'b', 'c']) pickSecretV12(state, id, 'light', rng);
       setup(state, HANDS, { light: [], normal: [], heavy: [card(15)] });
       const first = v12TurnPlayerId(state)!;
+      expect(first).toBe(['a', 'b', 'c'][r - 1]);
       drawV12(state, first, 'heavy');
       placeV12(state, first, null); // ★4 → 山札が全部尽きて回戦終了
       expect(state.phase).toBe('round_end');
@@ -279,19 +376,55 @@ describe('ver12 handcuff and scoring', () => {
       }
       advanceFromRoundEndV12(state, rng);
     }
-    // 1回戦 a、2回戦 b、3回戦 c が★4
     expect(state.players.a!.total).toBe(4);
     expect(state.players.c!.total).toBe(8);
     state.players.a!.handcuffed = false;
     expect(v12FinalScore(state.players.a!)).toBe(4 + V12_UNCUFFED_BONUS);
     expect(v12FinalScore(state.players.c!)).toBe(8);
   });
+
+  it('the first player to go out starts the next round', () => {
+    const rng = seededRng(10);
+    const state = createGameStateV12(['a', 'b', 'c'], rng);
+    setup(state, HANDS, { light: [card(5), card(3)], normal: [card(10)], heavy: [card(13)] });
+    drawV12(state, 'a', 'heavy');
+    placeV12(state, 'a', 'b'); // a は山分け
+    drawV12(state, 'b', 'light'); // 3
+    placeV12(state, 'b', 'c'); // b も山分け
+    drawV12(state, 'c', 'light'); // 5
+    placeV12(state, 'c', null);
+    state.decks.normal.push(card(7));
+    drawV12(state, 'a', 'normal'); // 7 は a の手札 → a が最初にアウト
+    placeV12(state, 'a', null);
+    challengeV12(state, 'a', null);
+    stopV12(state, 'b');
+    stopV12(state, 'c');
+    expect(state.phase).toBe('round_end');
+    advanceFromRoundEndV12(state, rng);
+    expect(v12TurnPlayerId(state)).toBe('a'); // 順番なら b だが、最初にアウトした a から
+  });
+
+  it('a tie goes to the uncuffed player; if that also ties, everyone tied wins', () => {
+    const state = started(['a', 'b', 'c']);
+    state.players.a!.total = 10;
+    state.players.b!.total = 3; // 3 + 7 = 10
+    state.players.b!.handcuffed = false;
+    state.players.c!.total = 9;
+    expect(v12Winners(state)).toEqual(['b']);
+    state.players.a!.handcuffed = false;
+    state.players.a!.total = 3;
+    expect(v12Winners(state)).toEqual(['a', 'b']);
+    state.players.a!.handcuffed = true;
+    state.players.b!.handcuffed = true;
+    state.players.a!.total = 9;
+    expect(v12Winners(state)).toEqual(['a', 'c']);
+  });
 });
 
 describe('ver12 CPU', () => {
-  it('CPU-only games finish 3 rounds for 3-6 players at every level', () => {
+  it('CPU-only games finish 3 rounds for 2-6 players at every level', () => {
     const levels: CpuLevel[] = ['easy', 'normal', 'hard'];
-    for (let n = 3; n <= 6; n++) {
+    for (let n = 2; n <= 6; n++) {
       const ids = Array.from({ length: n }, (_, i) => `p${i}`);
       const rng = seededRng(300 + n);
       const state = createGameStateV12(ids, rng);
@@ -307,25 +440,23 @@ describe('ver12 CPU', () => {
           const a = decideV12CpuAction({ playerId: id, level, view: toV12View(state, id), rng });
           if (a === null) continue;
           const r =
-            a.type === 'secret'
-              ? pickSecretV12(state, id, a.deck, rng)
-              : a.type === 'draw'
-                ? drawV12(state, id, a.deck)
-                : a.type === 'place'
-                  ? placeV12(state, id, a.toId)
-                  : a.type === 'stop'
-                      ? stopV12(state, id)
-                      : a.type === 'challenge'
-                        ? challengeV12(state, id, a.guess)
-                        : a.type === 'guardAddJoin'
-                          ? guardAddJoinV12(state, id, a.deck)
-                          : a.type === 'guardKeep'
-                            ? guardKeepV12(state, id, a.keep)
-                            : a.type === 'guardSwap'
-                              ? guardSwapV12(state, id, a.deck)
-                              : a.type === 'guardEscape'
-                                ? guardEscapeV12(state, id, a.guess)
-                                : { ok: false as const, code: 'x', message: 'x' };
+            a.type === 'draw'
+              ? drawV12(state, id, a.deck)
+              : a.type === 'place'
+                ? placeV12(state, id, a.toId)
+                : a.type === 'stop'
+                  ? stopV12(state, id)
+                  : a.type === 'challenge'
+                    ? challengeV12(state, id, a.guess)
+                    : a.type === 'guardAddJoin'
+                      ? guardAddJoinV12(state, id, a.deck)
+                      : a.type === 'guardKeep'
+                        ? guardKeepV12(state, id, a.keep)
+                        : a.type === 'guardSwap'
+                          ? guardSwapV12(state, id, a.deck)
+                          : a.type === 'guardEscape'
+                            ? guardEscapeV12(state, id, a.guess)
+                            : { ok: false as const, code: 'x', message: 'x' };
           expect(r).toEqual({ ok: true });
           acted = true;
           break;
@@ -337,14 +468,14 @@ describe('ver12 CPU', () => {
     }
   });
 
-  it('normal/hard never make a special out, and share instead of placing a sure out', () => {
+  it('normal/hard share instead of placing a sure out; hard shares with the lowest scorer', () => {
     const state = started(['a', 'b', 'c']);
     setup(state, HANDS, { heavy: [card(15)] });
     state.players.a!.field = [{ card: card(15), fromId: null, bonus: 0 }];
-    state.players.b!.field = [{ card: card(15), fromId: null, bonus: 0 }]; // b には渡せない(同じ数字)
+    state.players.b!.total = 20;
     drawV12(state, 'a', 'heavy');
-    for (const level of ['normal', 'hard'] as const) {
-      expect(decideV12CpuAction({ playerId: 'a', level, view: toV12View(state, 'a'), rng: seededRng(1) })).toEqual({ type: 'place', toId: 'c' });
-    }
+    const normal = decideV12CpuAction({ playerId: 'a', level: 'normal', view: toV12View(state, 'a'), rng: seededRng(1) });
+    expect(normal?.type === 'place' && normal.toId).not.toBeNull();
+    expect(decideV12CpuAction({ playerId: 'a', level: 'hard', view: toV12View(state, 'a'), rng: seededRng(1) })).toEqual({ type: 'place', toId: 'c' });
   });
 });

@@ -1601,3 +1601,12 @@ tr.v10-ref-g4 td:first-child { border-left: 6px solid #9a6fd6; }
   padding: 2px 6px;
   display: inline-block;
 }
+.v12-pardon { font-size: 0.85rem; color: #a8957c; }
+.v12-pardon--used {
+  color: #1d1a16;
+  background: #f2b674;
+  border-radius: 6px;
+  padding: 2px 6px;
+  display: inline-block;
+  font-weight: bold;
+}

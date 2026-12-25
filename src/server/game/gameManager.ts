@@ -89,7 +89,6 @@ import {
   guardSwapV12,
   markReadyForNextGameV12,
   markRoundResultReadV12,
-  pickSecretV12,
   placeV12,
   stopV12,
   V12_MIN_PLAYERS,
@@ -179,10 +178,6 @@ export class GameManager {
     }
     const result = op(state, this.rng);
     return result.ok ? { ok: true, value: null } : fail(result.code, result.message);
-  }
-
-  pickSecretV12(room: Room, playerId: string, deck: V12DeckId): StoreResult<null> {
-    return this.v12Op(room, (s, rng) => pickSecretV12(s, playerId, deck, rng));
   }
 
   drawV12(room: Room, playerId: string, deck: V12DeckId): StoreResult<null> {

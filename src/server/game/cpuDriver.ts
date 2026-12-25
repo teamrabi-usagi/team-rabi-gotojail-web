@@ -112,9 +112,6 @@ export function startCpuDriver(
     slot.plan = null;
     let ok = false;
     switch (action.type) {
-      case 'secret':
-        ok = gameManager.pickSecretV12(room, cpu.id, action.deck).ok;
-        break;
       case 'draw':
         ok = gameManager.drawV12(room, cpu.id, action.deck).ok;
         break;

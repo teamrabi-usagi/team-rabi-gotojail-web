@@ -2,34 +2,42 @@
  * ver12(3つの山札)のルール。純粋TS、DOM非依存。GameStateV12 を直接書き換える関数群。ルール全文は 2026-12-25 時点のオーナー案。
  *
  * - 山札は3つ: 軽い山(1〜6 各3枚、自分に置くと★2)・ふつうの山(7〜11 各4枚、★3)・重い山(12〜15 各6枚、★4)。計62枚。
- *   看守札3枚(①罪の上乗せ ②罪の交換 ③脱獄の企て)を各山に1枚ずつ混ぜる(どの山にどれかは回戦ごとにシャッフル)。
+ *   各山に「看守」札を1枚ずつ混ぜる(計3枚)。別に「看守イベント山」(①罪の上乗せ ②罪の交換 ③脱獄の企て の3枚)を回戦ごとに切っておき、
+ *   看守札がめくられたらイベント山の上から1枚引いてそのイベントが起きる(1回戦の中で同じイベントは重ならない)。
  * - 回戦の準備: 各山から1枚ずつ配って手札3枚(本人には見えない。並べ替えない)。
- *   全員、好きな山から1枚「自分だけ知っている札」を取る(★にも手札にも数えない)。そのあと看守札を混ぜる。
- * - 手番(時計回り、スタートは回戦ごとに交代): 「止める」か「好きな山から1枚引く」。引いた札は次の3つから選ぶ。
- *   1. 自分の場に置く: 山の★。自分の手札か自分の場(渡された札も)と同じ数字ならアウト。
- *   2. 山分け: 他の人の場に横向きに置く。渡された人も渡した人も★1(渡した人はトークン)。
- *      相手の手札か場と同じ数字を渡したら、渡した人が特殊アウト。渡された枚数の差は1枚まで(まだ続けている人、本人を除く)。
- *   捨てることはできない(2026-12-25 オーナー決定「引いたからには出そう。自分がアウトになるとしても」)。
+ * - 手番(時計回り): 「止める」か「好きな山から1枚引く」。引いた札は次の2つから選ぶ(捨てることはできない)。
+ *   1. 自分の場に置く(縦): 山の★。自分の手札か、自分で縦に置いた札と同じ数字ならアウト(渡された札はアウトの原因にならない)。
+ *   2. 山分け: まだ続けている他の人の場に横向きに置く。渡された人も渡した人も★1(渡した人はトークン)。
+ *      どの数字でも渡せる。渡された枚数の差は1枚まで(まだ続けている人、本人を除く)。
  *   渡せる相手がいなければ、自分の場に置くしかない。
- * - 看守札を引いたら、その手番は看守のイベントで終わる(対象はまだ止めていない・アウトしていない人)。
+ * - スタートプレイヤー: その回戦で最初にアウトした人が次の回戦のスタート。アウトした人がいなければ順番に交代(仮決め)。
+ * - 看守のイベントで、引いた人の手番は終わる(対象はまだ止めていない人。①はアウトした人も参加できる)。
  *   ① 罪の上乗せ: 場に札がある人は、1枚払って参加できる。好きな山から1枚引き、表にする(自分の場に置く)か捨てるかを選ぶ。
  *      表にしてアウトにならなければ、その札の★に加えて★2。
+ *      アウトした人は払わずに参加でき、表にして手札と同じ数字でなければ★2(札は捨てる)。同じなら何も起きない(仮決め)。
  *   ② 罪の交換: 全員、場の★が一番低い札を1枚捨て、好きな山から1枚引いて中身を見ずに自分の場に置く(同じ数字ならアウト)。
  *   ③ 脱獄の企て: 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
  * - アウト: その回戦の★を全部失う。アウトした人(手錠付き)だけ、手札の数字を2つ当てれば手錠が外れる。外れても罰なし。
  * - 全員が止めるかアウトしたら回戦終了。山札が全部尽きても終了。3回戦、3回戦だけ★×2。
- *   最終点＝1回戦＋2回戦＋3回戦×2＋(手錠が外れていれば★7、倍にしない)。一番多い人が勝ち。3〜6人。
+ *   最終点＝1回戦＋2回戦＋3回戦×2＋(手錠が外れていれば★7、倍にしない)。一番多い人が勝ち。
  *
+ *   同点なら手錠が外れている人が勝ち。それも同じなら同時優勝。2〜6人。
+ * - 2〜3人のときだけ「見逃し」: 各回戦、1回目のアウト(自分の手札か自分で縦に置いた札と同じ数字を置いた)は見逃す。
+ *   その札は捨てて手番は終わり、その回戦は続けられる。2回目でアウト。見逃した札が出た山からは、その回戦はもう引けない
+ *   (看守イベント①②でも選べない)。引ける山が無くなったら止めるしかない。看守イベントで置いたときも見逃しを使う(仮決め)。
+ *
+ * 2026-12-25 オーナー決定で、「自分だけ知っている札」と「特殊アウト」はなくした。
  * 仮決め(Web版): 払う札は場で★が一番低い札(自動)。看守のイベント中に引いた看守札はそのまま捨てて引き直す。
- * 自分だけ知っている札は看守札を混ぜる前に取る。看守のイベントの結果は全員が決め終わってからまとめて見せる。
- * 言い当ては2つの数字を選ぶ(同じ数字は個数で数える)。
+ * 看守のイベントの結果は全員が決め終わってからまとめて見せる。言い当ては2つの数字を選ぶ(同じ数字は個数で数える)。
  */
 
 import type { Rng } from '../types.js';
 
 export const V12_RULES_VERSION = 12;
 export const V12_TOTAL_ROUNDS = 3;
-export const V12_MIN_PLAYERS = 3;
+export const V12_MIN_PLAYERS = 2;
+/** この人数以下のときだけ「見逃し」(各回戦1回目のアウトを見逃す)がある。 */
+export const V12_PARDON_MAX_PLAYERS = 3;
 export const V12_MAX_PLAYERS = 6;
 export const V12_UNCUFFED_BONUS = 7;
 export const V12_FINAL_ROUND_MULTIPLIER = 2;
@@ -88,7 +96,8 @@ export interface V12Card {
   readonly number: number;
   /** 自分の場に置いたときの★(看守札は 0)。 */
   readonly stars: number;
-  readonly guard: V12GuardKind | null;
+  /** 看守札(山札に1枚ずつ。めくったらイベント山から1枚引く)。 */
+  readonly guard: boolean;
 }
 
 export interface V12FieldCard {
@@ -105,21 +114,25 @@ export interface V12PlayerState {
   readonly playerId: string;
   /** 手札(配られた順。本人には見えない)。 */
   hand: V12Card[];
-  /** 自分だけ知っている札(本人にだけ見える)。 */
-  secret: V12Card | null;
   field: V12FieldCard[];
   /** 山分けでもらった★トークン。 */
   tokens: number;
+  /** アウト中に①罪の上乗せで得た★(アウトしていても消えない)。 */
+  outBonus: number;
   /** この回戦で渡された枚数(払って減っても戻らない)。 */
   received: number;
   status: V12Status;
   handcuffed: boolean;
   challengeUsed: boolean;
+  /** 2〜3人の「見逃し」をこの回戦で使ったか。 */
+  pardonUsed: boolean;
+  /** 見逃してもらった札が出た山(この回戦はもう引けない)。 */
+  blockedDeck: V12DeckId | null;
   roundScores: number[];
   total: number;
 }
 
-export type V12OutCause = 'hand' | 'field' | 'special';
+export type V12OutCause = 'hand' | 'field';
 
 export type V12Event =
   | {
@@ -128,7 +141,8 @@ export type V12Event =
       readonly playerId: string;
       readonly card: V12Card;
       readonly toId: string | null;
-      readonly result: 'safe' | 'out' | 'given' | 'specialOut';
+      /** pardoned: 2〜3人の見逃し(アウトにならず札は捨てる)。 */
+      readonly result: 'safe' | 'out' | 'given' | 'pardoned';
       readonly cause: V12OutCause | null;
       readonly lostYears: number;
     }
@@ -154,7 +168,8 @@ export interface V12GuardResult {
   readonly kept: boolean | null;
   /** escape: 言った数字。 */
   readonly guess: readonly number[] | null;
-  readonly outcome: 'pass' | 'safe' | 'out' | 'discarded' | 'escaped' | 'failed' | 'nothing';
+  /** outBonus: アウト中の人が★2をもらった / outMiss: アウト中の人が手札と同じ数字で何も起きなかった。 */
+  readonly outcome: 'pass' | 'safe' | 'out' | 'pardoned' | 'discarded' | 'escaped' | 'failed' | 'nothing' | 'outBonus' | 'outMiss';
   readonly lostYears: number;
 }
 
@@ -179,7 +194,7 @@ export interface V12GuardPending {
   choices: Record<string, { deck: V12DeckId | null; paid: V12Card | null; drawn: V12Card | null; kept: boolean | null; guess: number[] | null }>;
 }
 
-export type V12Phase = 'secret' | 'round_active' | 'guard' | 'round_end' | 'game_end';
+export type V12Phase = 'round_active' | 'guard' | 'round_end' | 'game_end';
 
 export interface V12RoundSummaryRow {
   readonly playerId: string;
@@ -191,7 +206,6 @@ export interface V12RoundSummaryRow {
   readonly weightedYears: number;
   readonly total: number;
   readonly hand: readonly V12Card[];
-  readonly secret: V12Card | null;
   readonly handcuffed: boolean;
 }
 
@@ -210,6 +224,10 @@ export interface GameStateV12 {
   decks: Record<V12DeckId, V12Card[]>;
   /** 捨て札(表向き。看守札も)。 */
   discard: V12Card[];
+  /** 看守イベント山(末尾から引く。回戦ごとに3枚を切る)。 */
+  eventDeck: V12GuardKind[];
+  /** この回戦で最初にアウトした人(次の回戦のスタートプレイヤー)。 */
+  firstOutId: string | null;
   currentTurnId: string | null;
   pendingCard: V12Card | null;
   guard: V12GuardPending | null;
@@ -248,8 +266,8 @@ export function v12FieldValue(f: V12FieldCard): number {
 
 /** この回戦の★(アウトなら0)。 */
 export function v12RoundYears(p: V12PlayerState): number {
-  if (p.status === 'out') return 0;
-  return p.tokens + p.field.reduce((s, f) => s + v12FieldValue(f), 0);
+  if (p.status === 'out') return p.outBonus;
+  return p.outBonus + p.tokens + p.field.reduce((s, f) => s + v12FieldValue(f), 0);
 }
 
 export function v12FinalScore(p: V12PlayerState): number {
@@ -262,7 +280,7 @@ export function buildV12NumberDecks(): Record<V12DeckId, V12Card[]> {
   const decks = { light: [], normal: [], heavy: [] } as Record<V12DeckId, V12Card[]>;
   for (const d of V12_DECKS) {
     for (let n = d.from; n <= d.to; n++) {
-      for (let k = 0; k < d.copies; k++) decks[d.id].push({ id: id++, deck: d.id, number: n, stars: d.stars, guard: null });
+      for (let k = 0; k < d.copies; k++) decks[d.id].push({ id: id++, deck: d.id, number: n, stars: d.stars, guard: false });
     }
   }
   return decks;
@@ -292,13 +310,15 @@ export function createGameStateV12(playerIds: readonly string[], rng: Rng): Game
     players[id] = {
       playerId: id,
       hand: [],
-      secret: null,
       field: [],
       tokens: 0,
+      outBonus: 0,
       received: 0,
       status: 'active',
       handcuffed: true,
       challengeUsed: false,
+      pardonUsed: false,
+      blockedDeck: null,
       roundScores: [],
       total: 0,
     };
@@ -307,10 +327,12 @@ export function createGameStateV12(playerIds: readonly string[], rng: Rng): Game
     rulesVersion: V12_RULES_VERSION,
     playerOrder: [...playerIds],
     players,
-    phase: 'secret',
+    phase: 'round_active',
     roundNo: 0,
     decks: { light: [], normal: [], heavy: [] },
     discard: [],
+    eventDeck: [],
+    firstOutId: null,
     currentTurnId: null,
     pendingCard: null,
     guard: null,
@@ -327,10 +349,12 @@ export function createGameStateV12(playerIds: readonly string[], rng: Rng): Game
   return state;
 }
 
-/** 回戦の準備: 3つの山を切って各自に1枚ずつ配り、「自分だけ知っている札」を選ぶ段階へ。看守札は全員が選んでから混ぜる。 */
+/** 回戦の準備: 3つの山を切って各自に1枚ずつ配り、各山に看守札を1枚ずつ混ぜ、看守イベント山を切る。 */
 function startRound(state: GameStateV12, rng: Rng): void {
+  const firstOut = state.firstOutId;
   state.roundNo += 1;
-  state.phase = 'secret';
+  state.phase = 'round_active';
+  state.firstOutId = null;
   const decks = buildV12NumberDecks();
   for (const id of V12_DECK_IDS) shuffle(decks[id], rng);
   state.decks = decks;
@@ -344,34 +368,22 @@ function startRound(state: GameStateV12, rng: Rng): void {
   for (const id of state.playerOrder) {
     const p = state.players[id]!;
     p.hand = V12_DECK_IDS.map((d) => state.decks[d].pop()!);
-    p.secret = null;
     p.field = [];
     p.tokens = 0;
+    p.outBonus = 0;
     p.received = 0;
     p.status = 'active';
     p.challengeUsed = false;
+    p.pardonUsed = false;
+    p.blockedDeck = null;
   }
-  state.currentTurnId = state.playerOrder[(state.roundNo - 1) % state.playerOrder.length]!;
-}
-
-/** 自分だけ知っている札を、好きな山から1枚取る。 */
-export function pickSecretV12(state: GameStateV12, playerId: string, deck: V12DeckId, rng: Rng): V12Result {
-  const p = state.players[playerId];
-  if (p === undefined) return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
-  if (state.phase !== 'secret') return fail('INVALID_PHASE', 'いまは自分だけ知っている札を取る時間ではありません');
-  if (p.secret !== null) return fail('ALREADY', 'もう取りました');
-  if (!isV12DeckId(deck) || state.decks[deck].length === 0) return fail('INVALID_DECK', 'その山からは取れません');
-  p.secret = state.decks[deck].pop()!;
-  if (state.playerOrder.every((id) => state.players[id]!.secret !== null)) {
-    // 看守札を各山に1枚ずつ混ぜる(どの山にどれかは回戦ごとにシャッフル)。
-    const kinds = shuffle<V12GuardKind>(['add', 'swap', 'escape'], rng);
-    V12_DECK_IDS.forEach((d, i) => {
-      state.decks[d].push({ id: 1000 + state.roundNo * 10 + i, deck: d, number: 0, stars: 0, guard: kinds[i]! });
-      shuffle(state.decks[d], rng);
-    });
-    state.phase = 'round_active';
-  }
-  return { ok: true };
+  V12_DECK_IDS.forEach((d, i) => {
+    state.decks[d].push({ id: 1000 + state.roundNo * 10 + i, deck: d, number: 0, stars: 0, guard: true });
+    shuffle(state.decks[d], rng);
+  });
+  state.eventDeck = shuffle<V12GuardKind>(['add', 'swap', 'escape'], rng);
+  // 前の回戦で最初にアウトした人がスタート。いなければ順番に交代(仮決め)。
+  state.currentTurnId = firstOut ?? state.playerOrder[(state.roundNo - 1) % state.playerOrder.length]!;
 }
 
 function activeIds(state: GameStateV12): string[] {
@@ -386,9 +398,9 @@ export function v12TurnPlayerId(state: GameStateV12): string | null {
   return state.phase === 'round_active' && state.challengeQueue.length === 0 ? state.currentTurnId : null;
 }
 
-/** その人の手札か場に、その数字があるか。 */
-export function v12Has(p: V12PlayerState, number: number): boolean {
-  return p.hand.some((c) => c.number === number) || p.field.some((f) => f.card.number === number);
+/** 自分の場に置くとアウトになる数字か(自分の手札か、自分で縦に置いた札と同じ。渡された札は数えない)。 */
+export function v12Clashes(p: V12PlayerState, number: number): boolean {
+  return p.hand.some((c) => c.number === number) || p.field.some((f) => f.fromId === null && f.card.number === number);
 }
 
 /** 渡された枚数の差を1枚までにするため、いま渡せる相手(まだ続けている人のうち渡された枚数が一番少ない人。本人を除く)。数字は問わない。 */
@@ -399,10 +411,6 @@ export function v12BalanceTargets(state: GameStateV12, giverId: string): string[
   return others.filter((id) => state.players[id]!.received === min);
 }
 
-/** 安全に渡せる相手(枚数の差の条件を満たし、相手の手札にも場にも同じ数字が無い人)。 */
-export function v12SafeGiveTargets(state: GameStateV12, giverId: string, card: V12Card): string[] {
-  return v12BalanceTargets(state, giverId).filter((id) => !v12Has(state.players[id]!, card.number));
-}
 
 function checkTurn(state: GameStateV12, playerId: string): V12Result | null {
   if (state.players[playerId] === undefined) return fail('NOT_IN_GAME', 'このゲームの参加者ではありません');
@@ -419,6 +427,7 @@ function bust(state: GameStateV12, p: V12PlayerState): number {
   p.field = [];
   p.tokens = 0;
   p.status = 'out';
+  state.firstOutId ??= p.playerId;
   if (p.handcuffed && !p.challengeUsed && !state.challengeQueue.includes(p.playerId)) state.challengeQueue.push(p.playerId);
   return lost;
 }
@@ -469,11 +478,18 @@ export function drawV12(state: GameStateV12, playerId: string, deck: V12DeckId):
   if (bad !== null) return bad;
   if (state.pendingCard !== null) return fail('MUST_PLACE', '引いた札を置いてください');
   if (!isV12DeckId(deck)) return fail('INVALID_DECK', 'その山はありません');
+  if (state.players[playerId]!.blockedDeck === deck) return fail('BLOCKED_DECK', '見逃してもらった札が出た山からは、この回戦はもう引けません');
   const card = state.decks[deck].pop();
   if (card === undefined) return fail('DECK_EMPTY', 'その山はもうありません');
-  if (card.guard !== null) {
+  if (card.guard) {
+    // 看守が来た: 看守イベント山の上から1枚引いて、そのイベントが起きる。
     state.discard.push(card);
-    startGuard(state, playerId, card.guard, deck);
+    const kind = state.eventDeck.pop();
+    if (kind === undefined) {
+      afterAction(state, playerId);
+      return { ok: true };
+    }
+    startGuard(state, playerId, kind, deck);
     return { ok: true };
   }
   state.pendingCard = card;
@@ -491,16 +507,9 @@ export function placeV12(state: GameStateV12, playerId: string, toId: string | n
     if (!v12BalanceTargets(state, playerId).includes(toId)) {
       return fail('INVALID_TARGET', 'その人には渡せません(まだ続けている人で、渡された枚数が一番少ない人だけ)');
     }
+    // どの数字でも渡せる(渡された札はアウトの原因にならない)。
     state.pendingCard = null;
     const target = state.players[toId]!;
-    if (v12Has(target, card.number)) {
-      // 相手の手札か場と同じ数字を渡した: 渡した人が特殊アウト。
-      state.discard.push(card);
-      const lost = bust(state, me);
-      state.events.push({ kind: 'place', seq: ++state.eventSeq, playerId, card, toId, result: 'specialOut', cause: 'special', lostYears: lost });
-      afterAction(state, playerId);
-      return { ok: true };
-    }
     target.field.push({ card, fromId: playerId, bonus: 0 });
     target.received += 1;
     me.tokens += V12_SHARE;
@@ -510,8 +519,10 @@ export function placeV12(state: GameStateV12, playerId: string, toId: string | n
   }
   state.pendingCard = null;
   const inHand = me.hand.some((c) => c.number === card.number);
-  const inField = me.field.some((f) => f.card.number === card.number);
-  if (inHand || inField) {
+  const inField = me.field.some((f) => f.fromId === null && f.card.number === card.number);
+  if ((inHand || inField) && tryPardon(state, me, card)) {
+    state.events.push({ kind: 'place', seq: ++state.eventSeq, playerId, card, toId: null, result: 'pardoned', cause: inHand ? 'hand' : 'field', lostYears: 0 });
+  } else if (inHand || inField) {
     state.discard.push(card);
     const lost = bust(state, me);
     state.events.push({ kind: 'place', seq: ++state.eventSeq, playerId, card, toId: null, result: 'out', cause: inHand ? 'hand' : 'field', lostYears: lost });
@@ -553,8 +564,11 @@ export function v12LowestFieldIndex(p: V12PlayerState): number {
 
 /** その看守のイベントで選ぶ人。 */
 export function v12GuardEligible(state: GameStateV12, kind: V12GuardKind): string[] {
-  return activeIds(state).filter((id) => {
+  return state.playerOrder.filter((id) => {
     const p = state.players[id]!;
+    // ①罪の上乗せは、アウトした人も払わずに参加できる(待ち時間対策、仮決め)。
+    if (kind === 'add' && p.status === 'out') return true;
+    if (p.status !== 'active') return false;
     if (kind === 'swap') return true;
     if (kind === 'add') return p.field.length > 0;
     return p.field.length > 0 && p.handcuffed;
@@ -574,13 +588,33 @@ function drawNumber(state: GameStateV12, deck: V12DeckId): V12Card | null {
   for (;;) {
     const c = state.decks[deck].pop();
     if (c === undefined) return null;
-    if (c.guard === null) return c;
+    if (!c.guard) return c;
     state.discard.push(c);
   }
 }
 
 function hasNumberCard(state: GameStateV12, deck: V12DeckId): boolean {
-  return state.decks[deck].some((c) => c.guard === null);
+  return state.decks[deck].some((c) => !c.guard);
+}
+
+/** 2〜3人のときの「見逃し」が使えるゲームか。 */
+export function v12PardonEnabled(state: GameStateV12): boolean {
+  return state.playerOrder.length <= V12_PARDON_MAX_PLAYERS;
+}
+
+/** その人がいま引ける山(山札が残っていて、見逃しで止められていない山)。 */
+export function v12DrawableDecks(state: GameStateV12, playerId: string): V12DeckId[] {
+  const p = state.players[playerId];
+  return V12_DECK_IDS.filter((d) => state.decks[d].length > 0 && p?.blockedDeck !== d);
+}
+
+/** 2〜3人の見逃し: まだ使っていなければ、アウトにせず札を捨て、その札の山をこの回戦は引けなくする。使えたら true。 */
+function tryPardon(state: GameStateV12, p: V12PlayerState, card: V12Card): boolean {
+  if (!v12PardonEnabled(state) || p.pardonUsed) return false;
+  p.pardonUsed = true;
+  p.blockedDeck = card.deck;
+  state.discard.push(card);
+  return true;
 }
 
 function anyNumberCard(state: GameStateV12): boolean {
@@ -618,7 +652,7 @@ export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12
     maybeResolveGuard(state);
     return { ok: true };
   }
-  if (!isV12DeckId(deck) || !hasNumberCard(state, deck)) return fail('INVALID_DECK', 'その山からは引けません');
+  if (!isV12DeckId(deck) || !hasNumberCard(state, deck) || state.players[playerId]!.blockedDeck === deck) return fail('INVALID_DECK', 'その山からは引けません');
   ch.deck = deck;
   ch.paid = payLowest(state.players[playerId]!, state);
   ch.drawn = drawNumber(state, deck);
@@ -642,8 +676,9 @@ export function guardSwapV12(state: GameStateV12, playerId: string, deck: V12Dec
   const bad = checkGuard(state, playerId, 'swap');
   if (bad !== null) return bad;
   if (deck === null) {
-    if (anyNumberCard(state)) return fail('INVALID_DECK', '引く山を選んでください');
-  } else if (!isV12DeckId(deck) || !hasNumberCard(state, deck)) {
+    const blocked = state.players[playerId]!.blockedDeck;
+    if (V12_DECK_IDS.some((d) => d !== blocked && hasNumberCard(state, d))) return fail('INVALID_DECK', '引く山を選んでください');
+  } else if (!isV12DeckId(deck) || !hasNumberCard(state, deck) || state.players[playerId]!.blockedDeck === deck) {
     return fail('INVALID_DECK', 'その山からは引けません');
   }
   state.guard!.choices[playerId]!.deck = deck;
@@ -682,7 +717,15 @@ function maybeResolveGuard(state: GameStateV12): void {
       if (ch.kept !== true) {
         state.discard.push(ch.drawn);
         results.push({ ...common, outcome: 'discarded' });
-      } else if (v12Has(p, ch.drawn.number)) {
+      } else if (p.status === 'out') {
+        // アウト中の人: 札は捨てる。手札と同じ数字でなければ★2(この回戦の点として残る)。
+        state.discard.push(ch.drawn);
+        const miss = p.hand.some((c) => c.number === ch.drawn!.number);
+        if (!miss) p.outBonus += V12_ADD_BONUS;
+        results.push({ ...common, outcome: miss ? 'outMiss' : 'outBonus' });
+      } else if (v12Clashes(p, ch.drawn.number) && tryPardon(state, p, ch.drawn)) {
+        results.push({ ...common, outcome: 'pardoned' });
+      } else if (v12Clashes(p, ch.drawn.number)) {
         state.discard.push(ch.drawn);
         results.push({ ...common, outcome: 'out', lostYears: bust(state, p) });
       } else {
@@ -695,7 +738,9 @@ function maybeResolveGuard(state: GameStateV12): void {
       const common = { ...base, joined: true, paid, deck: ch.deck, drawn };
       if (drawn === null) {
         results.push({ ...common, outcome: 'nothing' });
-      } else if (v12Has(p, drawn.number)) {
+      } else if (v12Clashes(p, drawn.number) && tryPardon(state, p, drawn)) {
+        results.push({ ...common, outcome: 'pardoned' });
+      } else if (v12Clashes(p, drawn.number)) {
         state.discard.push(drawn);
         results.push({ ...common, outcome: 'out', lostYears: bust(state, p) });
       } else {
@@ -743,7 +788,6 @@ function endRound(state: GameStateV12): void {
       weightedYears,
       total: p.total,
       hand: p.hand,
-      secret: p.secret,
       handcuffed: p.handcuffed,
     };
   });
@@ -753,9 +797,12 @@ function endRound(state: GameStateV12): void {
   state.roundResultReadyIds = [];
 }
 
+/** 一番多い人が勝ち。同点なら手錠が外れている人が勝ち。それも同じなら同時優勝。 */
 export function v12Winners(state: GameStateV12): string[] {
   const best = Math.max(...state.playerOrder.map((id) => v12FinalScore(state.players[id]!)));
-  return state.playerOrder.filter((id) => v12FinalScore(state.players[id]!) === best);
+  const top = state.playerOrder.filter((id) => v12FinalScore(state.players[id]!) === best);
+  const uncuffed = top.filter((id) => !state.players[id]!.handcuffed);
+  return uncuffed.length > 0 ? uncuffed : top;
 }
 
 export function markRoundResultReadV12(state: GameStateV12, playerId: string): V12Result {

@@ -14,7 +14,6 @@ import { V12_ADD_BONUS, V12_DECKS, V12_DECK_IDS, V12_SHARE, v12DeckOfNumber, v12
 import type { V12PlayerView, V12View } from './view.js';
 
 export type V12CpuAction =
-  | { readonly type: 'secret'; readonly deck: V12DeckId }
   | { readonly type: 'draw'; readonly deck: V12DeckId }
   | { readonly type: 'stop' }
   | { readonly type: 'place'; readonly toId: string | null }
@@ -38,13 +37,12 @@ export function v12UnseenCounts(view: V12View): number[] {
   const unseen: number[] = [];
   for (const d of V12_DECKS) for (let n = d.from; n <= d.to; n++) unseen[n] = d.copies;
   const see = (c: V12Card | null | undefined): void => {
-    if (c === null || c === undefined || c.guard !== null) return;
+    if (c === null || c === undefined || c.guard) return;
     unseen[c.number] = Math.max(0, unseen[c.number]! - 1);
   };
   for (const p of view.players) {
     for (const c of p.hand ?? []) see(c);
     for (const f of p.field) see(f.card);
-    see(p.secret);
   }
   for (const c of view.discard) see(c);
   see(view.pendingCard);
@@ -63,15 +61,17 @@ export function v12HandRisk(view: V12View, me: V12PlayerView, n: number, unseen:
   return total === 0 ? 0 : (unseen[n] ?? 0) / total;
 }
 
-/** 自分の場に置いたときの危険(手札か場に同じ数字)。 */
+/** 自分の場に置いたときの危険(手札か、自分で縦に置いた札と同じ数字。渡された札は数えない)。 */
 function selfRisk(view: V12View, me: V12PlayerView, n: number, unseen: readonly number[]): number {
-  if (me.field.some((f) => f.card.number === n)) return 1;
+  if (me.field.some((f) => f.fromId === null && f.card.number === n)) return 1;
   return v12HandRisk(view, me, n, unseen);
 }
 
 function selfValue(view: V12View, me: V12PlayerView, card: { number: number; stars: number }, unseen: readonly number[], bonus = 0): number {
   const risk = selfRisk(view, me, card.number, unseen);
-  return (1 - risk) * (card.stars + bonus) - risk * me.roundYears;
+  // 2〜3人でまだ見逃しが残っていれば、かぶっても★は失わない(札を捨てるだけ)。
+  const loss = view.pardonEnabled && !me.pardonUsed && me.status === 'active' ? 0 : me.roundYears;
+  return (1 - risk) * (card.stars + bonus) - risk * loss;
 }
 
 /** この回戦のログから分かる、自分の手札の数字(アウトの原因が手札だったもの)。 */
@@ -79,24 +79,26 @@ function knownHandNumbers(view: V12View, me: string): number[] {
   return view.events.flatMap((e) => (e.kind === 'place' && e.playerId === me && e.result === 'out' && e.cause === 'hand' ? [e.card.number] : []));
 }
 
-/** 山 d から1枚引いたときの見込み(置く/山分けの良い方の平均。渡せない数字は置くしかない)。 */
+/** 山 d から1枚引いたときの見込み(置く/山分けの良い方の平均。渡せる相手がいなければ置くしかない)。 */
 export function v12DeckValue(view: V12View, me: V12PlayerView, d: V12DeckId, unseen: readonly number[] = v12UnseenCounts(view)): number {
   const spec = v12DeckSpec(d);
   let sum = 0;
   let w = 0;
-  const others = view.players.filter((p) => p.playerId !== me.playerId && p.status === 'active');
+  // どの数字でも渡せるので、まだ続けている他の人がいれば山分けできる(枚数の差の条件は近似で無視)。
+  const canGive = view.players.some((p) => p.playerId !== me.playerId && p.status === 'active');
   for (let n = spec.from; n <= spec.to; n++) {
     const k = unseen[n] ?? 0;
     if (k === 0) continue;
-    const canGive = others.some((p) => !(p.hand ?? []).some((c) => c.number === n) && !p.field.some((f) => f.card.number === n));
     sum += k * Math.max(selfValue(view, me, { number: n, stars: spec.stars }, unseen), canGive ? V12_SHARE : -Infinity);
     w += k;
   }
   return w === 0 ? 0 : sum / w;
 }
 
+/** 本人がいま引ける山(残っていて、見逃しで止められていない山)。 */
 function nonEmptyDecks(view: V12View): V12DeckId[] {
-  return V12_DECK_IDS.filter((d) => view.deckCounts[d] > 0);
+  const me = view.players.find((p) => p.playerId === view.viewerPlayerId);
+  return V12_DECK_IDS.filter((d) => view.deckCounts[d] > 0 && me?.blockedDeck !== d);
 }
 
 function bestDeck(view: V12View, me: V12PlayerView, unseen: readonly number[]): V12DeckId | null {
@@ -144,11 +146,6 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
   if (me === undefined) return null;
   if (view.phase === 'round_end') return view.roundResultReadyIds.includes(playerId) ? null : { type: 'readRoundResult' };
   if (view.phase === 'game_end') return view.nextGameReadyIds.includes(playerId) ? null : { type: 'readyNextGame' };
-  if (view.phase === 'secret') {
-    if (me.secretTaken) return null;
-    const decks = nonEmptyDecks(view);
-    return { type: 'secret', deck: level === 'easy' ? decks[Math.floor(rng() * decks.length)]! : decks.includes('heavy') ? 'heavy' : decks[0]! };
-  }
   const unseen = v12UnseenCounts(view);
 
   if (view.phase === 'guard' && view.guard !== null) {
@@ -160,12 +157,15 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
         const drawn = g.mine?.drawn ?? null;
         if (drawn !== null) {
           if (level === 'easy') return { type: 'guardKeep', keep: rng() < 0.5 };
+          // アウト中の人は失うものがないので、手札と同じ数字と分かっていなければ表にする。
+          if (me.status === 'out') return { type: 'guardKeep', keep: v12HandRisk(view, me, drawn.number, unseen) < 1 };
           // 払った札はもう場に無いので、今の★(払ったあと)で見積もる。
           return { type: 'guardKeep', keep: selfValue(view, me, drawn, unseen, V12_ADD_BONUS) > 0 };
         }
         if (decks.length === 0) return { type: 'guardAddJoin', deck: null };
         if (level === 'easy') return { type: 'guardAddJoin', deck: rng() < 0.5 ? decks[Math.floor(rng() * decks.length)]! : null };
         const d = bestDeck(view, me, unseen);
+        if (me.status === 'out') return { type: 'guardAddJoin', deck: d ?? decks[0]! };
         return { type: 'guardAddJoin', deck: lowestFieldValue(me) <= 2 && d !== null ? d : null };
       }
       case 'swap': {
@@ -200,7 +200,7 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
 
   if (view.pendingCard !== null) {
     const card = view.pendingCard;
-    const safe = view.players.filter((p) => view.safeGiveTargets.includes(p.playerId));
+    const safe = view.players.filter((p) => view.balanceTargets.includes(p.playerId));
     if (level === 'easy') {
       const r = rng();
       if (safe.length > 0 && r < 0.4) return { type: 'place', toId: safe[Math.floor(rng() * safe.length)]!.playerId };

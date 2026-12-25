@@ -155,7 +155,6 @@ function render(): void {
       currentV12View,
       { names: namesMap(), disconnectedIds: disconnectedIds() },
       {
-        onSecret: (deck) => socket.emit('v12:secret', { deck }),
         onDraw: (deck) => socket.emit('v12:draw', { deck }),
         onPlace: (toId) => socket.emit('v12:place', { toId }),
         onStop: () => socket.emit('v12:stop'),

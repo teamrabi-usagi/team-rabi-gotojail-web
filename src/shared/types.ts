@@ -173,8 +173,6 @@ export interface ClientToServerEvents {
   'v11:stop': () => void;
   /** ver11: アウトした直後の言い当て。guess=null はパス。 */
   'v11:challenge': (payload: { guess: number[] | null }) => void;
-  /** ver12: 回戦の準備で、自分だけ知っている札を好きな山から1枚取る。 */
-  'v12:secret': (payload: { deck: V12DeckId }) => void;
   /** ver12: 自分の手番に好きな山から1枚引く。 */
   'v12:draw': (payload: { deck: V12DeckId }) => void;
   /** ver12: 引いた札を置く。toId=null は自分の場、それ以外はその人の場に山分け。 */

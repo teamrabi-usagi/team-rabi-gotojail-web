@@ -41,14 +41,13 @@ describe('server: a ver12 game with 1 human + 2 CPUs over sockets', () => {
     const ended = new Promise<V12View>((resolve) => {
       client.on('v12:view', (v) => {
         const mine = v.players.find((p) => p.playerId === me)!;
-        const inRound = v.phase === 'secret' || v.phase === 'round_active' || v.phase === 'guard';
+        const inRound = v.phase === 'round_active' || v.phase === 'guard';
         if (inRound && mine.status === 'active') {
           expect(mine.hand).toBeNull();
-          expect(v.players.filter((p) => p.playerId !== me).every((p) => p.hand !== null && p.secret === null)).toBe(true);
+          expect(v.players.filter((p) => p.playerId !== me).every((p) => p.hand !== null)).toBe(true);
         }
         const firstDeck = (['light', 'normal', 'heavy'] as const).find((d) => v.deckCounts[d] > 0) ?? null;
         if (v.phase === 'game_end') resolve(v);
-        else if (v.phase === 'secret' && !mine.secretTaken) client.emit('v12:secret', { deck: 'light' });
         else if (v.phase === 'guard' && v.guard !== null && v.guard.eligibleIds.includes(me) && !v.guard.doneIds.includes(me)) {
           if (v.guard.kind === 'add') client.emit('v12:guardAdd', { deck: null });
           else if (v.guard.kind === 'swap') client.emit('v12:guardSwap', { deck: firstDeck });
@@ -56,7 +55,7 @@ describe('server: a ver12 game with 1 human + 2 CPUs over sockets', () => {
         } else if (v.challengerId === me) client.emit('v12:challenge', { guess: [1, 7] });
         else if (v.turnPlayerId === me) {
           if (v.pendingCard !== null) {
-            const to = v.safeGiveTargets[0];
+            const to = v.balanceTargets[0];
             client.emit('v12:place', { toId: to ?? null });
           } else if (mine.field.length + mine.tokens < 2 && firstDeck !== null) client.emit('v12:draw', { deck: firstDeck });
           else client.emit('v12:stop');

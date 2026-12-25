@@ -1,9 +1,9 @@
 /**
  * ver12(3つの山札)のゲーム画面。サーバーから届く本人視点のビュー(`v12:view`)だけで描く。
- * - 3つの山札の残り枚数、他の人の手札(自分のは裏)、各自の場(渡された札は横向き)、自分だけ知っている札(本人にだけ)。
- * - 回戦の準備: 自分だけ知っている札を取る山を選ぶ。
+ * - 3つの山札の残り枚数、他の人の手札(自分のは裏)、各自の場(渡された札は横向き。アウトの原因にならない)。
  * - 手番: 「止める」か「好きな山から1枚引く」。引いたら「自分の場に置く」か「○○に山分け」(捨てられない)。
- * - 看守札: 引いたら全員に効果を出し、①③の参加・①の表にする/捨てる・②の山は各自が選ぶ。結果は全員にまとめて見せる。
+ * - 看守札: 「看守が来た!」→ 看守イベント山から引いたイベントを全員に出す。①③の参加・①の表にする/捨てる・②の山は各自が選ぶ。
+ *   ①はアウトした人も払わずに参加できる。結果は全員にまとめて見せる。
  * - 言い当て(アウトした人): 数字を2つ選ぶ。手錠が外れた人は「★7」。3回戦は★×2。
  */
 
@@ -34,7 +34,6 @@ import type { V12PlayerView, V12View } from '../../shared/v12/view.js';
 import { buildReadyPanel } from './readyPanel.js';
 
 export interface V12Callbacks {
-  readonly onSecret: (deck: V12DeckId) => void;
   readonly onDraw: (deck: V12DeckId) => void;
   readonly onPlace: (toId: string | null) => void;
   readonly onStop: () => void;
@@ -54,7 +53,7 @@ export interface V12Context {
 }
 
 const GUARD_HELP: Readonly<Record<V12GuardKind, string>> = {
-  add: `参加したい人は場の★が一番低い札を1枚払い、好きな山から1枚引いて「表にする(自分の場に置く)」か「捨てる」を選ぶ。表にしてアウトにならなければ、その札の★に加えて★${V12_ADD_BONUS}。場に札がない人は参加できない。`,
+  add: `参加したい人は場の★が一番低い札を1枚払い、好きな山から1枚引いて「表にする(自分の場に置く)」か「捨てる」を選ぶ。表にしてアウトにならなければ、その札の★に加えて★${V12_ADD_BONUS}。場に札がない人は参加できない。アウトした人は払わずに参加でき、表にして手札と同じ数字でなければ★${V12_ADD_BONUS}(札は捨てる)。`,
   swap: '全員、場の★が一番低い札を1枚捨て、好きな山から1枚引いて中身を見ずに自分の場に置く(同じ数字ならアウト)。場に札がない人は引くだけ。',
   escape: '手錠が付いていて場に札がある人は、場の★が一番低い札を1枚払って、自分の手札の数字を2つ言える。2つとも当たれば手錠が外れる。',
 };
@@ -79,7 +78,7 @@ function deckLabel(d: V12DeckId): string {
 }
 
 function cardName(c: V12Card): string {
-  return c.guard !== null ? `看守札「${V12_GUARD_LABELS[c.guard]}」` : `${c.number}(★${c.stars})`;
+  return c.guard ? '看守札' : `${c.number}(★${c.stars})`;
 }
 
 /** 札。received=true(渡された札)は横向き。card=null は裏(deck を渡すと山の色)。 */
@@ -90,10 +89,10 @@ function cardEl(card: V12Card | null, opts: { size?: 'big' | 'mid'; note?: strin
   const e = el('div', `v12-card${sizeClass}${deck !== undefined ? ` v12-d-${deck}` : ''}${card === null ? ' v12-card--back' : ''}${opts.received === true ? ' v12-card--received' : ''}`);
   if (card === null) {
     e.appendChild(el('div', 'v12-card-num', '?'));
-  } else if (card.guard !== null) {
+  } else if (card.guard) {
     e.classList.add('v12-card--guard');
     e.appendChild(el('div', 'v12-card-guard', '👮'));
-    e.appendChild(el('div', 'v12-card-stars', V12_GUARD_LABELS[card.guard]));
+    e.appendChild(el('div', 'v12-card-stars', '看守が来た!'));
   } else {
     e.appendChild(el('div', `v12-card-num${numClass(card.number)}`, String(card.number)));
     e.appendChild(el('div', 'v12-card-stars', opts.received === true ? `★${V12_SHARE}(山分け)` : `★${card.stars}${(opts.bonus ?? 0) > 0 ? `+${opts.bonus}` : ''}`));
@@ -156,6 +155,12 @@ function guardResultText(view: V12View, ctx: V12Context, kind: V12GuardKind, r: 
       return `🔓 ${name}: ${paid}「${r.guess!.join('・')}」を当てて手錠が外れた!`;
     case 'failed':
       return `${name}: ${paid}「${r.guess!.join('・')}」は外れ`;
+    case 'pardoned':
+      return `🙈 ${name}: ${paid}${deckLabel(r.deck!)}から ${cardName(r.drawn!)} → 同じ数字だが見逃し(札は捨てる。${deckLabel(r.drawn!.deck)}はこの回戦もう引けない)`;
+    case 'outBonus':
+      return `${name}(アウト中): ${deckLabel(r.deck!)}から ${cardName(r.drawn!)} を表に → 手札と違うので +★${V12_ADD_BONUS}`;
+    case 'outMiss':
+      return `${name}(アウト中): ${deckLabel(r.deck!)}から ${cardName(r.drawn!)} を表に → 手札と同じ数字なので何も起きない`;
   }
 }
 
@@ -173,17 +178,17 @@ function eventText(view: V12View, ctx: V12Context, e: V12Event): string {
           return `${name}が ${cardName(e.card)} を${who(view, ctx, e.toId!)}に山分け(お互い★${V12_SHARE})`;
         case 'safe':
           return `${name}が ${cardName(e.card)} を自分の場に置いた(+★${e.card.stars})`;
+        case 'pardoned':
+          return `🙈 ${name}が ${cardName(e.card)} を自分の場に置いたが、${e.cause === 'hand' ? '手札' : '自分で置いた札'}と同じ数字 → 1回目なので見逃し(札は捨てる。${deckLabel(e.card.deck)}はこの回戦もう引けない)`;
         case 'out':
-          return `📣 ${name}が ${cardName(e.card)} を自分の場に置いてアウト!(${e.cause === 'hand' ? '手札' : '場'}に同じ数字。★${e.lostYears}を失った)`;
-        case 'specialOut':
-          return `📣 ${name}が ${cardName(e.card)} を${who(view, ctx, e.toId!)}に渡したが、相手の手札か場に同じ数字 → ${name}が特殊アウト(★${e.lostYears}を失った)`;
+          return `📣 ${name}が ${cardName(e.card)} を自分の場に置いてアウト!(${e.cause === 'hand' ? '手札' : '自分で置いた札'}に同じ数字。★${e.lostYears}を失った)`;
       }
       return '';
     }
     case 'stop':
       return e.reason === 'self' ? `${who(view, ctx, e.playerId)}が止めた` : `山札が全部尽きたので ${who(view, ctx, e.playerId)}は止まった`;
     case 'guard':
-      return `👮 ${who(view, ctx, e.record.drawerId)}が${deckLabel(e.record.deck)}から看守札「${V12_GUARD_LABELS[e.record.kind]}」: ${guardRecordLines(view, ctx, e.record).join(' / ')}`;
+      return `👮 ${who(view, ctx, e.record.drawerId)}が${deckLabel(e.record.deck)}から看守札 → 看守が来た! イベント山から「${V12_GUARD_LABELS[e.record.kind]}」: ${guardRecordLines(view, ctx, e.record).join(' / ')}`;
     case 'challenge': {
       const open = `手札をオープン: ${e.hand.map((c) => c.number).join('・')}`;
       return e.guess === null
@@ -200,8 +205,10 @@ function syncPopup(view: V12View, ctx: V12Context): void {
   if (key === shownPopupKey) return;
   shownPopupKey = key;
   if (last.kind === 'guard') {
-    showPopup(`👮 看守札「${V12_GUARD_LABELS[last.record.kind]}」(${who(view, ctx, last.record.drawerId)}が引いた)`, guardRecordLines(view, ctx, last.record));
-  } else if (last.kind === 'place' && (last.result === 'out' || last.result === 'specialOut')) {
+    showPopup(`👮 看守が来た! イベント山から「${V12_GUARD_LABELS[last.record.kind]}」(${who(view, ctx, last.record.drawerId)}が看守札を引いた)`, guardRecordLines(view, ctx, last.record));
+  } else if (last.kind === 'place' && last.result === 'pardoned') {
+    showPopup(`🙈 ${who(view, ctx, last.playerId)}は見逃してもらった!`, [eventText(view, ctx, last)]);
+  } else if (last.kind === 'place' && last.result === 'out') {
     showPopup(`📣 ${who(view, ctx, last.playerId)}はアウト!`, [eventText(view, ctx, last)]);
   }
 }
@@ -221,7 +228,7 @@ function deckStrip(view: V12View): HTMLElement {
     el(
       'div',
       'v10-comp-note',
-      `引いた札は捨てられない(自分の場に置くか山分け)。山分けはお互い★${V12_SHARE}。各山に看守札が1枚(①罪の上乗せ②罪の交換③脱獄の企て)。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。3回戦は★×2。`,
+      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。どの数字でも渡せる)。山分けはお互い★${V12_SHARE}。渡された札はアウトの原因にならない。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③脱獄の企て)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。3回戦は★×2。同点は手錠が外れている人の勝ち。${view.pardonEnabled ? '2〜3人なので、各回戦1回目のアウトは見逃し(札は捨て、その山はその回戦もう引けない)。' : ''}`,
     ),
   );
   return strip;
@@ -325,8 +332,9 @@ function guessPicker(view: V12View, key: string, title: string, note: string, go
 function deckButtons(view: V12View, label: (d: V12DeckId) => string, onPick: (d: V12DeckId) => void, numberOnly = false): HTMLElement {
   const row = el('div', 'v9-actions');
   for (const d of V12_DECK_IDS) {
-    const b = el('button', `v12-deck-btn v12-d-${d}`, `${label(d)}(残り${view.deckCounts[d]})`);
-    b.disabled = view.deckCounts[d] === 0;
+    const blocked = view.players.find((p) => p.playerId === view.viewerPlayerId)?.blockedDeck === d;
+    const b = el('button', `v12-deck-btn v12-d-${d}`, blocked ? `${deckLabel(d)}は見逃しで引けない` : `${label(d)}(残り${view.deckCounts[d]})`);
+    b.disabled = view.deckCounts[d] === 0 || blocked;
     void numberOnly;
     b.addEventListener('click', () => onPick(d));
     row.appendChild(b);
@@ -338,7 +346,7 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
   const g = view.guard;
   if (view.phase !== 'guard' || g === null) return null;
   const panel = el('div', 'panel v12-guard');
-  panel.appendChild(el('div', 'v9-section-title', `👮 看守札「${V12_GUARD_LABELS[g.kind]}」(${who(view, ctx, g.drawerId)}が${deckLabel(g.deck)}から引いた)`));
+  panel.appendChild(el('div', 'v9-section-title', `👮 看守が来た!(${who(view, ctx, g.drawerId)}が${deckLabel(g.deck)}から看守札) → イベント山から「${V12_GUARD_LABELS[g.kind]}」`));
   panel.appendChild(el('div', 'lobby-note', GUARD_HELP[g.kind]));
   const me = view.viewerPlayerId;
   const waiting = g.eligibleIds.filter((id) => !g.doneIds.includes(id)).map((id) => who(view, ctx, id));
@@ -363,7 +371,8 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
         panel.appendChild(row);
       }
     } else if (g.kind === 'swap') {
-      const any = V12_DECK_IDS.some((d) => view.deckCounts[d] > 0);
+      const myBlocked = view.players.find((p) => p.playerId === me)?.blockedDeck ?? null;
+      const any = V12_DECK_IDS.some((d) => view.deckCounts[d] > 0 && d !== myBlocked);
       if (any) panel.appendChild(deckButtons(view, (d) => `${deckLabel(d)}から引いて場に置く`, (d) => callbacks.onGuardSwap(d)));
       else {
         const b = el('button', '', '引ける山がない(場の札を捨てるだけ)');
@@ -400,6 +409,10 @@ function actionPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): H
   if (card === null) {
     panel.appendChild(el('div', 'v9-section-title', '👉 あなたの手番: 好きな山から1枚引くか、止める'));
     panel.appendChild(deckButtons(view, (d) => `🂠 ${deckLabel(d)}から引く`, (d) => callbacks.onDraw(d)));
+    const meView = view.players.find((p) => p.playerId === view.viewerPlayerId);
+    if (V12_DECK_IDS.every((d) => view.deckCounts[d] === 0 || meView?.blockedDeck === d)) {
+      panel.appendChild(el('div', 'lobby-note', '引ける山がないので、止めるしかありません。'));
+    }
     const stop = el('button', 'secondary', '✋ 止める(★を確定)');
     stop.addEventListener('click', callbacks.onStop);
     panel.appendChild(stop);
@@ -410,42 +423,24 @@ function actionPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): H
   body.appendChild(cardEl(card, { size: 'big' }));
   if (mine) {
     const opts = el('div', 'v11-place-options');
-    const self = el('button', '', `自分の場に置く(+★${card.stars}。手札か場に${card.number}があればアウト)`);
+    const self = el('button', '', `自分の場に置く(+★${card.stars}。手札か自分で置いた札に${card.number}があればアウト)`);
     self.addEventListener('click', () => callbacks.onPlace(null));
     opts.appendChild(self);
     for (const p of view.players) {
       if (p.playerId === view.viewerPlayerId || p.status !== 'active') continue;
       const balanced = view.balanceTargets.includes(p.playerId);
-      const safe = view.safeGiveTargets.includes(p.playerId);
-      const label = !balanced
-        ? `${who(view, ctx, p.playerId)}には渡せない(渡された枚数の差は1枚まで)`
-        : safe
-          ? `${who(view, ctx, p.playerId)}に山分け(お互い★${V12_SHARE})`
-          : `${who(view, ctx, p.playerId)}には渡せない(相手の手札か場に${card.number}がある)`;
+      const label = balanced
+        ? `${who(view, ctx, p.playerId)}に山分け(お互い★${V12_SHARE})`
+        : `${who(view, ctx, p.playerId)}には渡せない(渡された枚数の差は1枚まで)`;
       const b = el('button', 'secondary', label);
-      b.disabled = !safe;
+      b.disabled = !balanced;
       b.addEventListener('click', () => callbacks.onPlace(p.playerId));
       opts.appendChild(b);
     }
-    if (view.safeGiveTargets.length === 0) opts.appendChild(el('div', 'lobby-note', '渡せる相手がいないので、自分の場に置くしかありません(捨てることはできません)。'));
+    if (view.balanceTargets.length === 0) opts.appendChild(el('div', 'lobby-note', '渡せる相手がいないので、自分の場に置くしかありません(捨てることはできません)。'));
     body.appendChild(opts);
   }
   panel.appendChild(body);
-  return panel;
-}
-
-function secretPanel(view: V12View, callbacks: V12Callbacks): HTMLElement | null {
-  if (view.phase !== 'secret') return null;
-  const me = view.players.find((p) => p.playerId === view.viewerPlayerId);
-  const panel = el('div', 'panel v10-challenge');
-  panel.appendChild(el('div', 'v9-section-title', `第${view.roundNo}回戦の準備: 自分だけ知っている札`));
-  if (me !== undefined && !me.secretTaken) {
-    panel.appendChild(el('div', 'lobby-note', '好きな山から1枚取って、自分だけ見ます(★にも手札にも数えない。推理の手がかり)。'));
-    panel.appendChild(deckButtons(view, (d) => `${deckLabel(d)}から取る`, (d) => callbacks.onSecret(d)));
-  } else {
-    const waiting = view.players.filter((p) => !p.secretTaken).length;
-    panel.appendChild(el('div', 'v10-small', `取りました。ほかの人を待っています(あと${waiting}人)。`));
-  }
   return panel;
 }
 
@@ -523,10 +518,6 @@ function syncOverlay(view: V12View, ctx: V12Context, callbacks: V12Callbacks): v
       const hand = el('div', 'v10-card-row');
       hand.appendChild(el('span', 'v10-small', '手札:'));
       for (const c of row.hand) hand.appendChild(cardEl(c));
-      if (row.secret !== null) {
-        hand.appendChild(el('span', 'v10-small', '自分だけ知っている札:'));
-        hand.appendChild(cardEl(row.secret));
-      }
       line.appendChild(hand);
       modal.appendChild(line);
     }
@@ -578,6 +569,15 @@ function seatEl(view: V12View, ctx: V12Context, p: V12PlayerView): HTMLElement {
   seat.appendChild(name);
   const status = p.status === 'active' ? '残っている' : p.status === 'stopped' ? '止めた' : '💥アウト';
   seat.appendChild(el('div', 'v9-seat-line', `${status} ・ 合計 ★${p.total}`));
+  if (view.pardonEnabled) {
+    seat.appendChild(
+      el(
+        'div',
+        p.pardonUsed ? 'v12-pardon v12-pardon--used' : 'v12-pardon',
+        p.pardonUsed ? `🙈 見逃し済み(${p.blockedDeck !== null ? `${deckLabel(p.blockedDeck)}はこの回戦もう引けない` : ''})` : '🙈 見逃し: この回戦あと1回',
+      ),
+    );
+  }
   seat.appendChild(el('div', p.handcuffed ? 'v12-cuff' : 'v12-cuff v12-cuff--off', p.handcuffed ? '🔗 手錠' : `🔓 手錠が外れた: ゲーム終了時 ★${V12_UNCUFFED_BONUS}`));
   const m = view.roundMultiplier;
   seat.appendChild(
@@ -585,7 +585,7 @@ function seatEl(view: V12View, ctx: V12Context, p: V12PlayerView): HTMLElement {
       'div',
       'v11-estimate',
       p.status === 'out'
-        ? 'この回の★見込み: 0(アウト)'
+        ? `この回の★見込み: ★${p.roundYears}(アウト${p.outBonus > 0 ? '。罪の上乗せの★だけ残る' : ''})`
         : `この回の★見込み: ★${p.roundYears}${m === 1 ? '' : ` ×${m} = ★${p.roundYears * m}`}(${breakdown(p.field, p.tokens)})`,
     ),
   );
@@ -596,15 +596,10 @@ function seatEl(view: V12View, ctx: V12Context, p: V12PlayerView): HTMLElement {
   } else {
     for (const c of p.hand) hand.appendChild(cardEl(c, { size: 'mid' }));
   }
-  if (p.secret !== null) {
-    hand.appendChild(cardEl(p.secret, { note: '自分だけ知っている' }));
-  } else if (p.secretTaken && !isMe) {
-    hand.appendChild(cardEl(null, { note: '伏せ札' }));
-  }
   seat.appendChild(hand);
   if (p.hand === null) seat.appendChild(el('div', 'v10-small', 'あなたの手札(見えない。左から軽い・ふつう・重いの山の札)'));
   seat.appendChild(fieldRow(view, ctx, p.field));
-  seat.appendChild(el('div', 'v10-small', `渡された枚数 ${p.received}${p.tokens > 0 ? ` ・ 🪙山分けトークン ★${p.tokens}` : ''}`));
+  seat.appendChild(el('div', 'v10-small', `渡された枚数 ${p.received}${p.tokens > 0 ? ` ・ 🪙山分けトークン ★${p.tokens}` : ''}${p.outBonus > 0 ? ` ・ アウト中の上乗せ ★${p.outBonus}` : ''}`));
   return seat;
 }
 
@@ -617,9 +612,7 @@ export function renderV12GameView(container: HTMLElement, view: V12View, ctx: V1
   const header = el('div', 'panel v9-header');
   header.appendChild(el('div', 'v9-title', `ver12 3つの山札 第${view.roundNo}/${V12_TOTAL_ROUNDS}回戦`));
   const status =
-    view.phase === 'secret'
-      ? '🃏 回戦の準備中'
-      : view.phase === 'guard'
+    view.phase === 'guard'
         ? '👮 看守のイベント中'
         : view.challengerId !== null
           ? view.challengerId === view.viewerPlayerId
@@ -638,7 +631,6 @@ export function renderV12GameView(container: HTMLElement, view: V12View, ctx: V1
   root.appendChild(deckStrip(view));
 
   for (const part of [
-    secretPanel(view, callbacks),
     guardPanel(view, ctx, callbacks),
     view.challengerId === view.viewerPlayerId
       ? guessPicker(
@@ -675,7 +667,7 @@ export function renderV12GameView(container: HTMLElement, view: V12View, ctx: V1
   if (view.events.length === 0) log.appendChild(el('div', 'lobby-note', 'まだ何も起きていません'));
   for (const e of [...view.events].reverse()) {
     const mine = e.kind === 'place' ? e.playerId === view.viewerPlayerId || e.toId === view.viewerPlayerId : e.kind === 'guard' ? e.record.drawerId === view.viewerPlayerId : e.playerId === view.viewerPlayerId;
-    const big = (e.kind === 'place' && (e.result === 'out' || e.result === 'specialOut')) || e.kind === 'guard' || (e.kind === 'challenge' && e.success);
+    const big = (e.kind === 'place' && e.result === 'out') || e.kind === 'guard' || (e.kind === 'challenge' && e.success);
     log.appendChild(el('div', `v9-last-line${mine ? ' v10-log--mine' : ''}${big ? ' v10-log--big' : ''}`, eventText(view, ctx, e)));
   }
   root.appendChild(log);

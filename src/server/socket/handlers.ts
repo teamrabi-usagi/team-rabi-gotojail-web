@@ -261,9 +261,6 @@ export function registerSocketHandlers(
     // ver12: 同じ作法。
     const badDeck = { ok: false as const, code: 'INVALID_DECK', message: '山を選んでください' };
     const guessOf = (g: unknown): number[] | null => (Array.isArray(g) ? g.map(Number) : null);
-    socket.on('v12:secret', (payload) =>
-      void onV7((room, id) => (isV12DeckId(payload?.deck) ? gameManager.pickSecretV12(room, id, payload.deck) : badDeck))(),
-    );
     socket.on('v12:draw', (payload) =>
       void onV7((room, id) => (isV12DeckId(payload?.deck) ? gameManager.drawV12(room, id, payload.deck) : badDeck))(),
     );
