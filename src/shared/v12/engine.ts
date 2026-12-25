@@ -16,7 +16,8 @@
  * - スタートプレイヤー: その回戦で最初にアウトした人が次の回戦のスタート。アウトした人がいなければ順番に交代(仮決め)。
  * - 看守のイベントで、引いた人の手番は終わる(止めた人は参加しない)。
  *   ① 罪の上乗せ: 場の札を捨てずに誰でも参加できる(アウトした人も)。好きな山から1枚引いて見て、表にする(自分の場に置く)か捨てるかを選ぶ。
- *      表にしてセーフなら、その札の★に加えて★2。アウトした人は表にしてセーフなら★2だけ記録(札は捨てる)。
+ *      参加者全員が1枚ずつ引いて自分だけ見て、せーので表にする人が一斉にオープン(捨てる人は伏せたまま捨てる)。
+ *      表にしてセーフなら、その札の★に加えて★1。アウトした人は表にしてセーフなら★1だけ記録(札は捨てる)。
  *   ② 罪の交換: 参加したい人(場に札がある人)は場の札を1枚捨て、好きな山から1枚引いて中身を見ずに必ず自分の場に置く(同じ数字ならアウト)。
  *   ③ 脱獄の企て: 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
  * - アウト: その回戦の★を全部失う。アウトした人(手錠付き)だけ、手札の数字を2つ当てれば手錠が外れる。外れても罰なし。
@@ -47,7 +48,8 @@ export const V12_FINAL_ROUND_MULTIPLIER = 2;
 /** 山分けで、渡された人・渡した人がそれぞれもらう★。 */
 export const V12_SHARE = 1;
 /** ①罪の上乗せで、表にしてアウトにならなかったときに足す★。 */
-export const V12_ADD_BONUS = 2;
+/** ①罪の上乗せのボーナス(2026-12-25 オーナー決定で★2→★1)。 */
+export const V12_ADD_BONUS = 1;
 /** 言い当てで当てる数字の数。 */
 export const V12_GUESS_SIZE = 2;
 export const V12_MIN_NUMBER = 1;
@@ -171,7 +173,7 @@ export interface V12GuardResult {
   readonly kept: boolean | null;
   /** escape: 言った数字。 */
   readonly guess: readonly number[] | null;
-  /** outBonus: アウト中の人が★2をもらった / outMiss: アウト中の人が手札と同じ数字で何も起きなかった。 */
+  /** outBonus: アウト中の人が★1をもらった / outMiss: アウト中の人が手札と同じ数字で何も起きなかった。 */
   readonly outcome: 'pass' | 'safe' | 'out' | 'pardoned' | 'discarded' | 'escaped' | 'failed' | 'nothing' | 'outBonus' | 'outMiss';
   readonly lostYears: number;
 }
@@ -745,7 +747,7 @@ function maybeResolveGuard(state: GameStateV12): void {
         state.discard.push(ch.drawn);
         results.push({ ...common, outcome: 'discarded' });
       } else if (p.status === 'out') {
-        // アウト中の人: 札は捨てる。手札と同じ数字でなければ★2(この回戦の点として残る)。
+        // アウト中の人: 札は捨てる。手札と同じ数字でなければ★1(この回戦の点として残る)。
         state.discard.push(ch.drawn);
         const miss = p.hand.some((c) => c.number === ch.drawn!.number);
         if (!miss) p.outBonus += V12_ADD_BONUS;

@@ -174,7 +174,9 @@ function guardResultText(view: V12View, ctx: V12Context, kind: V12GuardKind, r: 
     case 'nothing':
       return kind === 'swap' ? `${name}: ${paid}引ける札がなかった` : `${name}: ${paid}引ける札がなかった`;
     case 'discarded':
-      return `${name}: ${paid}${deckLabel(r.deck!)}から ${cardName(r.drawn!)} を引いて捨てた`;
+      return r.drawn === null
+        ? `${name}: ${deckLabel(r.deck!)}から引いて、伏せたまま捨てた`
+        : `${name}: ${paid}${deckLabel(r.deck!)}から ${cardName(r.drawn)} を引いて捨てた`;
     case 'safe':
       return kind === 'add'
         ? `${name}: ${paid}${deckLabel(r.deck!)}から ${cardName(r.drawn!)} を表に → +★${r.drawn!.stars}+${V12_ADD_BONUS}`
@@ -235,7 +237,8 @@ function syncPopup(view: V12View, ctx: V12Context): void {
   if (key === shownPopupKey) return;
   shownPopupKey = key;
   if (last.kind === 'guard') {
-    showPopup(`👮 看守が来た! イベント山から「${V12_GUARD_LABELS[last.record.kind]}」(${who(view, ctx, last.record.drawerId)}が看守札を引いた)`, guardRecordLines(view, ctx, last.record));
+    const seeno = last.record.kind === 'escape' ? [] : ['🙌 せーの! 全員の選択がそろったので一斉にオープン'];
+    showPopup(`👮 看守が来た! イベント山から「${V12_GUARD_LABELS[last.record.kind]}」(${who(view, ctx, last.record.drawerId)}が看守札を引いた)`, [...seeno, ...guardRecordLines(view, ctx, last.record)]);
   } else if (last.kind === 'place' && last.result === 'pardoned') {
     showPopup(`🙈 ${who(view, ctx, last.playerId)}は見逃してもらった!`, [eventText(view, ctx, last)]);
   } else if (last.kind === 'place' && last.result === 'out') {

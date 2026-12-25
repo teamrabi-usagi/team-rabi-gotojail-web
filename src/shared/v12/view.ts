@@ -118,7 +118,7 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
             doneIds: g.doneIds,
             mine: mine === undefined ? null : { deck: mine.deck, paid: mine.paid, drawn: mine.drawn },
           },
-    lastGuard: state.lastGuard,
+    lastGuard: state.lastGuard === null ? null : maskGuardRecord(state.lastGuard, viewerPlayerId),
     players: state.playerOrder.map((id) => {
       const p = state.players[id]!;
       const own = id === viewerPlayerId;
@@ -142,10 +142,19 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
       };
     }),
     discard: state.discard,
-    events: state.events,
+    events: state.events.map((e) => (e.kind === 'guard' ? { ...e, record: maskGuardRecord(e.record, viewerPlayerId) } : e)),
     lastRoundSummary: state.lastRoundSummary,
     roundResultReadyIds: state.roundResultReadyIds,
     nextGameReadyIds: state.nextGameReadyIds,
     winnerIds: state.winnerIds,
+  };
+}
+
+/** ①罪の上乗せで「捨てた」人の札は伏せたまま捨てるので、本人以外には見せない。 */
+function maskGuardRecord(rec: V12GuardRecord, viewerPlayerId: string): V12GuardRecord {
+  if (rec.kind !== 'add') return rec;
+  return {
+    ...rec,
+    results: rec.results.map((r) => (r.outcome === 'discarded' && r.playerId !== viewerPlayerId ? { ...r, drawn: null } : r)),
   };
 }

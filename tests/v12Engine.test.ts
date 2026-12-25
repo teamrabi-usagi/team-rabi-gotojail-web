@@ -210,7 +210,7 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
     expect(state.eventDeck).toEqual([]);
   });
 
-  it('① add: anyone not stopped joins without discarding (out players too); keep → ★ + 2, an out player scores ★2 only', () => {
+  it('① add: anyone not stopped joins without discarding (out players too); keep → ★ + 1, an out player scores ★1 only', () => {
     const state = started(['a', 'b', 'c', 'd']);
     setup(state, { ...HANDS, d: [4, 10, 15] }, { light: [card(4), guardCard('light')], heavy: [card(15), card(14)], normal: [card(10), card(11)] }, ['add']);
     state.players.a!.field = [{ card: card(9), fromId: null, bonus: 0 }, { card: card(10), fromId: 'c', bonus: 0 }];
@@ -232,11 +232,28 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
     expect(guardKeepV12(state, 'd', true).ok).toBe(true);
     expect(state.phase).toBe('round_active');
     expect(state.players.a!.field.map((f) => f.card.number)).toEqual([9, 10, 14]);
-    expect(v12RoundYears(state.players.a!)).toBe(3 + 1 + 4 + 2);
+    expect(v12RoundYears(state.players.a!)).toBe(3 + 1 + 4 + 1);
     expect(state.players.d!.field).toEqual([]); // アウト中なので場には置かない
-    expect(v12RoundYears(state.players.d!)).toBe(2);
+    expect(v12RoundYears(state.players.d!)).toBe(1);
     expect(state.lastGuard!.results.map((r) => r.outcome)).toEqual(['safe', 'pass', 'outBonus']);
     expect(v12TurnPlayerId(state)).toBe('b'); // 引いた人の手番はイベントで終わる
+  });
+
+  it('① add: a card discarded face-down stays hidden from others; kept cards are revealed to all', () => {
+    const state = started(['a', 'b', 'c']);
+    setup(state, HANDS, { light: [guardCard('light')], heavy: [card(15), card(14)] }, ['add']);
+    drawV12(state, 'a', 'light');
+    guardAddJoinV12(state, 'a', 'heavy'); // 14
+    guardKeepV12(state, 'a', false); // 伏せたまま捨てる
+    guardAddJoinV12(state, 'b', 'heavy'); // 15
+    guardKeepV12(state, 'b', true); // 表にする → 15(★4)+1
+    guardAddJoinV12(state, 'c', null);
+    expect(v12RoundYears(state.players.b!)).toBe(4 + 1);
+    const byB = toV12View(state, 'b').lastGuard!.results;
+    const byA = toV12View(state, 'a').lastGuard!.results;
+    expect(byB[0]).toMatchObject({ playerId: 'a', outcome: 'discarded', drawn: null });
+    expect(byA[0]!.drawn!.number).toBe(14); // 本人には見える
+    expect(byA[1]!.drawn!.number).toBe(15); // 表にした札は全員に見える
   });
 
   it('① add: an out player who reveals a hand number gets nothing', () => {
