@@ -19,7 +19,9 @@
  *      セーフなら自分の場に置いて札の★+1、自分の手札か自分の場(縦)と同じ数字ならアウト。
  *      アウトした人は、手札と違えば★1だけ記録(札は捨てる)。(2026-12-25 オーナー決定。「表にするか捨てるか」の選択はなくした)
  *      ①は何も払わないので場の数字が減らずアウトしやすく、②は場の札を1枚捨てる分アウトしにくい。
- *   ② 罪の交換: 参加したい人(場に札がある人)は場の札を1枚捨て、好きな山から1枚引いて中身を見ずに必ず自分の場に置く(同じ数字ならアウト)。
+ *   ② 罪の交換: 参加したい人(場に札がある人)は場の札を1枚選んで一斉に捨て、好きな山から1枚引いて自分だけ見る。
+ *      せーので、置く人は一斉に自分の場に縦に置く(手札か縦の札と同じ数字ならアウト、2〜3人は見逃しあり)。置かない人は伏せたまま捨てる。
+ *      (①は払わず見ずに置く。②は払う代わりに、見てから置くか選べる。2026-12-25 オーナー決定)
  *   ③ 罪の取引(旧名: 脱獄の企て): 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
  * - アウト: その回戦の★を全部失う。アウトした人(手錠付き)だけ、手札の数字を2つ当てれば手錠が外れる。外れても罰なし。
  * - 全員が止めるかアウトしたら回戦終了。山札が全部尽きても終了。3回戦、3回戦だけ★×2(4〜6人。2〜3人は全回戦×1)。
@@ -688,17 +690,38 @@ export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12
   return { ok: true };
 }
 
-/** ②罪の交換: deck=null は参加しない。deck を選ぶと、場の札を1枚捨てて(payCardId、省略すると★が一番低い札)その山から1枚引き、見ずに自分の場に置く。 */
+/**
+ * ②罪の交換: deck=null は参加しない。deck を選ぶと、場の札を1枚捨てて(payCardId、省略すると★が一番低い札)その山から1枚引く(本人にだけ見える)。
+ * そのあと guardSwapKeepV12 で「置く/伏せたまま捨てる」を選ぶ。全員そろったら、せーので一斉に結果。
+ */
 export function guardSwapV12(state: GameStateV12, playerId: string, deck: V12DeckId | null, payCardId: number | null = null): V12Result {
   const bad = checkGuard(state, playerId, 'swap');
   if (bad !== null) return bad;
+  const ch = state.guard!.choices[playerId]!;
+  if (ch.drawn !== null) return fail('ALREADY', 'もう引きました。置くか捨てるかを選んでください');
+  if (deck === null) {
+    state.guard!.doneIds.push(playerId);
+    maybeResolveGuard(state);
+    return { ok: true };
+  }
   const badPay = checkPay(state, playerId, payCardId);
   if (badPay !== null) return badPay;
-  if (deck !== null && (!isV12DeckId(deck) || !hasNumberCard(state, deck) || state.players[playerId]!.blockedDeck === deck)) {
+  if (!isV12DeckId(deck) || !hasNumberCard(state, deck) || state.players[playerId]!.blockedDeck === deck) {
     return fail('INVALID_DECK', 'その山からは引けません');
   }
-  state.guard!.choices[playerId]!.deck = deck;
-  state.guard!.choices[playerId]!.payCardId = payCardId;
+  ch.deck = deck;
+  ch.paid = payField(state.players[playerId]!, state, payCardId);
+  ch.drawn = drawNumber(state, deck);
+  return { ok: true };
+}
+
+/** ②罪の交換: 引いた札を自分の場に置く(keep=true)か、伏せたまま捨てる。 */
+export function guardSwapKeepV12(state: GameStateV12, playerId: string, keep: boolean): V12Result {
+  const bad = checkGuard(state, playerId, 'swap');
+  if (bad !== null) return bad;
+  const ch = state.guard!.choices[playerId]!;
+  if (ch.drawn === null) return fail('NO_CARD', '先に捨てる札と山を選んで引いてください');
+  ch.kept = keep === true;
   state.guard!.doneIds.push(playerId);
   maybeResolveGuard(state);
   return { ok: true };
@@ -758,11 +781,13 @@ function maybeResolveGuard(state: GameStateV12): void {
         results.push({ ...base, outcome: 'pass' });
         continue;
       }
-      const paid = payField(p, state, ch.payCardId);
-      const drawn = ch.deck === null ? null : drawNumber(state, ch.deck);
-      const common = { ...base, joined: true, paid, deck: ch.deck, drawn };
+      const drawn = ch.drawn;
+      const common = { ...base, joined: true, paid: ch.paid, deck: ch.deck, drawn, kept: ch.kept };
       if (drawn === null) {
         results.push({ ...common, outcome: 'nothing' });
+      } else if (ch.kept !== true) {
+        state.discard.push(drawn);
+        results.push({ ...common, outcome: 'discarded' });
       } else if (v12Clashes(p, drawn.number) && tryPardon(state, p, drawn)) {
         results.push({ ...common, outcome: 'pardoned' });
       } else if (v12Clashes(p, drawn.number)) {

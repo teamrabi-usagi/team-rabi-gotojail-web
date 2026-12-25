@@ -50,7 +50,7 @@ describe('server: a ver12 game with 1 human + 2 CPUs over sockets', () => {
         if (v.phase === 'game_end') resolve(v);
         else if (v.phase === 'guard' && v.guard !== null && v.guard.eligibleIds.includes(me) && !v.guard.doneIds.includes(me)) {
           if (v.guard.kind === 'add') client.emit('v12:guardAdd', { deck: null });
-          else if (v.guard.kind === 'swap') client.emit('v12:guardSwap', { deck: firstDeck });
+          else if (v.guard.kind === 'swap') client.emit('v12:guardSwap', { deck: null });
           else client.emit('v12:guardEscape', { guess: null });
         } else if (v.challengerId === me) client.emit('v12:challenge', { guess: [1, 7] });
         else if (v.turnPlayerId === me) {

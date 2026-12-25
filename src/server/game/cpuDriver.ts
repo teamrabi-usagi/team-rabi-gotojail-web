@@ -130,6 +130,9 @@ export function startCpuDriver(
       case 'guardSwap':
         ok = gameManager.guardSwapV12(room, cpu.id, action.deck).ok;
         break;
+      case 'guardSwapKeep':
+        ok = gameManager.guardSwapKeepV12(room, cpu.id, action.keep).ok;
+        break;
       case 'guardEscape':
         ok = gameManager.guardEscapeV12(room, cpu.id, action.guess).ok;
         break;

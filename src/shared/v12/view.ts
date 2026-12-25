@@ -150,9 +150,9 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
   };
 }
 
-/** ①罪の上乗せで「捨てた」人の札は伏せたまま捨てるので、本人以外には見せない。 */
+/** ②罪の交換で「捨てた」人の札は伏せたまま捨てるので、本人以外には見せない。 */
 function maskGuardRecord(rec: V12GuardRecord, viewerPlayerId: string): V12GuardRecord {
-  if (rec.kind !== 'add') return rec;
+  if (rec.kind === 'escape') return rec;
   return {
     ...rec,
     results: rec.results.map((r) => (r.outcome === 'discarded' && r.playerId !== viewerPlayerId ? { ...r, drawn: null } : r)),

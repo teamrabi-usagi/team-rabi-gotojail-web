@@ -40,6 +40,7 @@ export interface V12Callbacks {
   readonly onChallenge: (guess: number[] | null) => void;
   readonly onGuardAdd: (deck: V12DeckId | null) => void;
   readonly onGuardSwap: (deck: V12DeckId | null, payCardId: number | null) => void;
+  readonly onGuardSwapKeep: (keep: boolean) => void;
   readonly onGuardEscape: (guess: number[] | null, payCardId: number | null) => void;
   readonly onRead: () => void;
   readonly onNextGameReady: () => void;
@@ -53,7 +54,7 @@ export interface V12Context {
 
 const GUARD_HELP: Readonly<Record<V12GuardKind, string>> = {
   add: `🃏 誰でも参加(何も払わない) → 好きな山から1枚、自分も見ずに引く → せーので一斉にオープン。セーフなら場に置いて札の★+${V12_ADD_BONUS}、かぶればアウト(アウト中の人は手札と違えば★${V12_ADD_BONUS})。`,
-  swap: '🔄 場の札を1枚選んで捨てて参加 → 好きな山から1枚引いて、中身を見ずに必ず自分の場へ(かぶればアウト)。',
+  swap: '🔄 場の札を1枚選んで捨てて参加 → 好きな山から1枚引いて自分だけ見る → せーので、置く人は自分の場へ(かぶればアウト)、置かない人は伏せたまま捨てる。',
   escape: '🔓 場の札を1枚選んで捨てて参加 → 手札の数字を2つ言い、2つとも当たれば手錠が外れる。',
 };
 
@@ -389,14 +390,28 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
       pass.addEventListener('click', () => callbacks.onGuardAdd(null));
       panel.appendChild(pass);
     } else if (g.kind === 'swap') {
-      const myBlocked = view.players.find((p) => p.playerId === me)?.blockedDeck ?? null;
-      const any = V12_DECK_IDS.some((d) => view.deckCounts[d] > 0 && d !== myBlocked);
-      const picker = payPicker(view, `swap:${view.roundNo}:${view.events.length}`);
-      if (picker !== null) panel.appendChild(picker);
-      if (any) panel.appendChild(deckButtons(view, (d) => `参加: ${deckLabel(d)}から引いて場に置く`, (d) => callbacks.onGuardSwap(d, picker !== null ? payPick : null)));
-      const pass = el('button', 'secondary', '参加しない');
-      pass.addEventListener('click', () => callbacks.onGuardSwap(null, null));
-      panel.appendChild(pass);
+      const drawn = g.mine?.drawn ?? null;
+      if (drawn === null) {
+        const myBlocked = view.players.find((p) => p.playerId === me)?.blockedDeck ?? null;
+        const any = V12_DECK_IDS.some((d) => view.deckCounts[d] > 0 && d !== myBlocked);
+        const picker = payPicker(view, `swap:${view.roundNo}:${view.events.length}`);
+        if (picker !== null) panel.appendChild(picker);
+        if (any) panel.appendChild(deckButtons(view, (d) => `参加: ${deckLabel(d)}から引く`, (d) => callbacks.onGuardSwap(d, picker !== null ? payPick : null)));
+        const pass = el('button', 'secondary', '参加しない');
+        pass.addEventListener('click', () => callbacks.onGuardSwap(null, null));
+        panel.appendChild(pass);
+      } else {
+        const row = el('div', 'v11-pending');
+        row.appendChild(cardEl(drawn, { size: 'big', note: g.mine?.paid ? `捨てた札: ${g.mine.paid.number}` : '' }));
+        const opts = el('div', 'v11-place-options');
+        const keep = el('button', '', `自分の場に置く(+★${drawn.stars}。手札か縦の札に${drawn.number}があればアウト)`);
+        keep.addEventListener('click', () => callbacks.onGuardSwapKeep(true));
+        const drop = el('button', 'secondary', '伏せたまま捨てる');
+        drop.addEventListener('click', () => callbacks.onGuardSwapKeep(false));
+        opts.append(keep, drop);
+        row.appendChild(opts);
+        panel.appendChild(row);
+      }
     } else {
       const picker = payPicker(view, `escape:${view.roundNo}:${view.events.length}`);
       if (picker !== null) panel.appendChild(picker);

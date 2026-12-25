@@ -161,6 +161,7 @@ function render(): void {
         onChallenge: (guess) => socket.emit('v12:challenge', { guess }),
         onGuardAdd: (deck) => socket.emit('v12:guardAdd', { deck }),
         onGuardSwap: (deck, payCardId) => socket.emit('v12:guardSwap', { deck, payCardId }),
+        onGuardSwapKeep: (keep) => socket.emit('v12:guardSwapKeep', { keep }),
         onGuardEscape: (guess, payCardId) => socket.emit('v12:guardEscape', { guess, payCardId }),
         onRead: () => socket.emit('game:roundResult:read'),
         onNextGameReady: () => socket.emit('game:nextGame:ready'),

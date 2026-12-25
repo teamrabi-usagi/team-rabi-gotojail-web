@@ -20,6 +20,7 @@ export type V12CpuAction =
   | { readonly type: 'challenge'; readonly guess: readonly number[] }
   | { readonly type: 'guardAddJoin'; readonly deck: V12DeckId | null }
   | { readonly type: 'guardSwap'; readonly deck: V12DeckId | null }
+  | { readonly type: 'guardSwapKeep'; readonly keep: boolean }
   | { readonly type: 'guardEscape'; readonly guess: readonly number[] | null }
   | { readonly type: 'readRoundResult' }
   | { readonly type: 'readyNextGame' };
@@ -178,24 +179,16 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
         return { type: 'guardAddJoin', deck: best !== null && best.v > 0 ? best.d : null };
       }
       case 'swap': {
+        const drawn = g.mine?.drawn ?? null;
+        if (drawn !== null) {
+          if (level === 'easy') return { type: 'guardSwapKeep', keep: rng() < 0.5 };
+          // 見てから選べるので、(1−危険)×★ − 危険×今の★ がプラスなら置く。
+          return { type: 'guardSwapKeep', keep: selfValue(view, me, drawn, unseen) > 0 };
+        }
         if (decks.length === 0) return { type: 'guardSwap', deck: null };
         if (level === 'easy') return { type: 'guardSwap', deck: rng() < 0.5 ? decks[Math.floor(rng() * decks.length)]! : null };
-        // 中身を見ずに置くので、置いたときの見込みが一番よい山。
-        let best: { d: V12DeckId; v: number } | null = null;
-        for (const d of decks) {
-          const spec = v12DeckSpec(d);
-          let sum = 0;
-          let w = 0;
-          for (let n = spec.from; n <= spec.to; n++) {
-            const k = unseen[n] ?? 0;
-            sum += k * selfValue(view, me, { number: n, stars: spec.stars }, unseen);
-            w += k;
-          }
-          const v = w === 0 ? -Infinity : sum / w;
-          if (best === null || v > best.v) best = { d, v };
-        }
-        // 捨てる札(場の一番低い札)の★より、引いて置いたときの見込みが高ければ参加する。
-        return { type: 'guardSwap', deck: best !== null && best.v > lowestFieldValue(me) ? best.d : null };
+        // 場に★1か★2の札があれば、それを捨てて参加する。
+        return { type: 'guardSwap', deck: lowestFieldValue(me) <= 2 ? (bestDeck(view, me, unseen) ?? decks[0]!) : null };
       }
       case 'escape':
         if (level === 'easy') return { type: 'guardEscape', guess: rng() < 0.5 ? randomGuess(rng) : null };

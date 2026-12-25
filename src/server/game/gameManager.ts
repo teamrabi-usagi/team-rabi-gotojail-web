@@ -86,6 +86,7 @@ import {
   guardAddJoinV12,
   guardEscapeV12,
   guardSwapV12,
+  guardSwapKeepV12,
   markReadyForNextGameV12,
   markRoundResultReadV12,
   placeV12,
@@ -197,6 +198,10 @@ export class GameManager {
 
   guardAddV12(room: Room, playerId: string, deck: V12DeckId | null): StoreResult<null> {
     return this.v12Op(room, (s) => guardAddJoinV12(s, playerId, deck));
+  }
+
+  guardSwapKeepV12(room: Room, playerId: string, keep: boolean): StoreResult<null> {
+    return this.v12Op(room, (s) => guardSwapKeepV12(s, playerId, keep));
   }
 
   guardSwapV12(room: Room, playerId: string, deck: V12DeckId | null, payCardId: number | null = null): StoreResult<null> {
