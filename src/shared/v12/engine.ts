@@ -21,7 +21,7 @@
  *   ② 罪の交換: 参加したい人(場に札がある人)は場の札を1枚捨て、好きな山から1枚引いて中身を見ずに必ず自分の場に置く(同じ数字ならアウト)。
  *   ③ 脱獄の企て: 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
  * - アウト: その回戦の★を全部失う。アウトした人(手錠付き)だけ、手札の数字を2つ当てれば手錠が外れる。外れても罰なし。
- * - 全員が止めるかアウトしたら回戦終了。山札が全部尽きても終了。3回戦、3回戦だけ★×2。
+ * - 全員が止めるかアウトしたら回戦終了。山札が全部尽きても終了。3回戦、3回戦だけ★×2(4〜6人。2〜3人は全回戦×1)。
  *   最終点＝1回戦＋2回戦＋3回戦×2＋(手錠が外れていれば★7、倍にしない)。一番多い人が勝ち。
  *
  *   同点なら手錠が外れている人が勝ち。それも同じなら同時優勝。2〜6人。
@@ -263,7 +263,9 @@ function shuffle<T>(items: T[], rng: Rng): T[] {
   return items;
 }
 
-export function v12RoundMultiplier(roundNo: number): number {
+/** その回戦の★の倍率。4〜6人は3回戦だけ×2、2〜3人は全回戦×1(2026-12-25 オーナー決定)。 */
+export function v12RoundMultiplier(roundNo: number, playerCount: number): number {
+  if (playerCount <= V12_PARDON_MAX_PLAYERS) return 1;
   return roundNo === V12_TOTAL_ROUNDS ? V12_FINAL_ROUND_MULTIPLIER : 1;
 }
 
@@ -804,7 +806,7 @@ function maybeResolveGuard(state: GameStateV12): void {
 // ---------------------------------------------------------------------------
 
 function endRound(state: GameStateV12): void {
-  const multiplier = v12RoundMultiplier(state.roundNo);
+  const multiplier = v12RoundMultiplier(state.roundNo, state.playerOrder.length);
   const rows: V12RoundSummaryRow[] = state.playerOrder.map((id) => {
     const p = state.players[id]!;
     const years = v12RoundYears(p);

@@ -4,7 +4,7 @@
  * - 手番: 「止める」か「好きな山から1枚引く」。引いたら「自分の場に置く」か「○○に山分け」(捨てられない)。
  * - 看守札: 「看守が来た!」→ 看守イベント山から引いたイベントを全員に出す。①③の参加・①の表にする/捨てる・②の山は各自が選ぶ。
  *   ①は場の札を捨てずに誰でも(アウトした人も)参加できる。②③は場の札を1枚選んで捨てて参加。結果は全員にまとめて見せる。
- * - 言い当て(アウトした人): 数字を2つ選ぶ。手錠が外れた人は「★7」。3回戦は★×2。
+ * - 言い当て(アウトした人): 数字を2つ選ぶ。手錠が外れた人は「★7」。3回戦は★×2(4〜6人のとき。2〜3人は×2なし)。
  */
 
 import {
@@ -261,7 +261,7 @@ function deckStrip(view: V12View): HTMLElement {
     el(
       'div',
       'v10-comp-note',
-      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。相手の手札か場と同じ数字は渡せない)。山分けはお互い★${V12_SHARE}。渡された札はアウトの原因にならない。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③脱獄の企て)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。3回戦は★×2。同点は手錠が外れている人の勝ち。${view.pardonEnabled ? '2〜3人なので、各回戦1回目のアウトは見逃し(札は捨て、その山はその回戦もう引けない)。' : ''}`,
+      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。相手の手札か場と同じ数字は渡せない)。山分けはお互い★${V12_SHARE}。渡された札はアウトの原因にならない。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③脱獄の企て)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。${view.pardonEnabled ? '' : '3回戦は★×2。'}同点は手錠が外れている人の勝ち。${view.pardonEnabled ? '2〜3人なので、各回戦1回目のアウトは見逃し(札は捨て、その山はその回戦もう引けない)。' : ''}`,
     ),
   );
   return strip;
@@ -272,7 +272,7 @@ function scoreTable(view: V12View, ctx: V12Context): HTMLElement {
   const head = el('tr');
   head.appendChild(el('th', '', ''));
   for (let r = 1; r <= V12_TOTAL_ROUNDS; r++) {
-    const m = v12RoundMultiplier(r);
+    const m = v12RoundMultiplier(r, view.playerOrder.length);
     head.appendChild(el('th', '', m === 1 ? `${r}回戦` : `${r}回戦(★×${m})`));
   }
   for (const h of ['合計', '手錠', '得点']) head.appendChild(el('th', '', h));
@@ -282,7 +282,7 @@ function scoreTable(view: V12View, ctx: V12Context): HTMLElement {
     row.appendChild(el('td', '', who(view, ctx, p.playerId)));
     for (let r = 1; r <= V12_TOTAL_ROUNDS; r++) {
       const done = p.roundScores[r - 1];
-      const m = v12RoundMultiplier(r);
+      const m = v12RoundMultiplier(r, view.playerOrder.length);
       const fmt = (n: number): string => (m === 1 ? `★${n}` : `★${n}×${m}=${n * m}`);
       const live = view.phase !== 'round_end' && view.phase !== 'game_end' && r === view.roundNo ? `(${fmt(p.roundYears)})` : '';
       row.appendChild(el('td', '', done !== undefined ? fmt(done) : live));
@@ -544,7 +544,7 @@ function syncOverlay(view: V12View, ctx: V12Context, callbacks: V12Callbacks): v
   modal.innerHTML = '';
   const summary = view.lastRoundSummary;
   if (view.phase === 'round_end' && summary !== null) {
-    const m = v12RoundMultiplier(summary.roundNo);
+    const m = v12RoundMultiplier(summary.roundNo, view.playerOrder.length);
     modal.appendChild(el('h2', '', `第${summary.roundNo}回戦の結果${m === 1 ? '' : `(この回戦は★×${m})`}`));
     for (const row of summary.players) {
       const line = el('div', 'v10-result-row');
@@ -572,7 +572,8 @@ function syncOverlay(view: V12View, ctx: V12Context, callbacks: V12Callbacks): v
       }),
     );
   } else if (view.phase === 'game_end') {
-    modal.appendChild(el('h2', '', `🏁 結果発表(1回戦＋2回戦＋3回戦×2。手錠が外れた人は+★${V12_UNCUFFED_BONUS})`));
+    const formula = view.pardonEnabled ? '3回戦の★合計' : '1回戦＋2回戦＋3回戦×2';
+    modal.appendChild(el('h2', '', `🏁 結果発表(${formula}。手錠が外れた人は+★${V12_UNCUFFED_BONUS})`));
     const list = el('ol', 'v9-ranking');
     const sorted = [...view.players].sort((a, b) => b.finalScore - a.finalScore);
     for (const p of sorted) {

@@ -22,6 +22,7 @@ import {
   v12RoundYears,
   v12TurnPlayerId,
   v12Winners,
+  v12RoundMultiplier,
   type GameStateV12,
   type V12Card,
   type V12DeckId,
@@ -419,11 +420,11 @@ describe('ver12 handcuff, scoring and start player', () => {
     expect(toV12View(state, 'c').players[2]!.hand).not.toBeNull(); // 答えたらオープン
   });
 
-  it('final = R1 + R2 + R3×2 + ★7 if uncuffed (not doubled); start player rotates when nobody went out', () => {
+  it('4-6 players: final = R1 + R2 + R3×2 + ★7 if uncuffed (not doubled); start player rotates when nobody went out', () => {
     const rng = seededRng(9);
-    const state = createGameStateV12(['a', 'b', 'c'], rng);
+    const state = createGameStateV12(['a', 'b', 'c', 'd'], rng);
     for (let r = 1; r <= V12_TOTAL_ROUNDS; r++) {
-      setup(state, HANDS, { light: [], normal: [], heavy: [card(15)] });
+      setup(state, { ...HANDS, d: [4, 10, 14] }, { light: [], normal: [], heavy: [card(15)] });
       const first = v12TurnPlayerId(state)!;
       expect(first).toBe(['a', 'b', 'c'][r - 1]);
       drawV12(state, first, 'heavy');
@@ -439,6 +440,24 @@ describe('ver12 handcuff, scoring and start player', () => {
     state.players.a!.handcuffed = false;
     expect(v12FinalScore(state.players.a!)).toBe(4 + V12_UNCUFFED_BONUS);
     expect(v12FinalScore(state.players.c!)).toBe(8);
+  });
+
+  it('2-3 players: no ×2 in round 3 (every round ×1)', () => {
+    expect([1, 2, 3].map((r) => v12RoundMultiplier(r, 3))).toEqual([1, 1, 1]);
+    expect([1, 2, 3].map((r) => v12RoundMultiplier(r, 2))).toEqual([1, 1, 1]);
+    expect([1, 2, 3].map((r) => v12RoundMultiplier(r, 4))).toEqual([1, 1, 2]);
+    const rng = seededRng(19);
+    const state = createGameStateV12(['a', 'b', 'c'], rng);
+    for (let r = 1; r <= V12_TOTAL_ROUNDS; r++) {
+      setup(state, HANDS, { light: [], normal: [], heavy: [card(15)] });
+      expect(toV12View(state, 'a').roundMultiplier).toBe(1);
+      const first = v12TurnPlayerId(state)!;
+      drawV12(state, first, 'heavy');
+      placeV12(state, first, null);
+      if (r === 3) expect(state.lastRoundSummary!.players.find((p) => p.playerId === first)).toMatchObject({ years: 4, multiplier: 1, weightedYears: 4 });
+      advanceFromRoundEndV12(state, rng);
+    }
+    expect(state.players.c!.total).toBe(4); // 3回戦も×1
   });
 
   it('the first player to go out starts the next round', () => {

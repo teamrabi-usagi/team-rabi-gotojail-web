@@ -98,7 +98,7 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
     playerOrder: state.playerOrder,
     phase: state.phase,
     roundNo: state.roundNo,
-    roundMultiplier: v12RoundMultiplier(state.roundNo),
+    roundMultiplier: v12RoundMultiplier(state.roundNo, state.playerOrder.length),
     pardonEnabled: v12PardonEnabled(state),
     deckCounts: Object.fromEntries(V12_DECK_IDS.map((d) => [d, state.decks[d].length])) as Record<V12DeckId, number>,
     turnPlayerId: v12TurnPlayerId(state),
