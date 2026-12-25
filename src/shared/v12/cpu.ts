@@ -2,7 +2,7 @@
  * ver12 の CPU の思考(純粋TS)。材料は本人視点のビュー(toV12View(state, 本人))だけ。
  * 自分の手札は各山から1枚ずつなので、数字 n が手札にある見込み＝(その数字の見えていない枚数)÷(その山の見えていない枚数)で見積もる。
  * - easy: ランダム寄り。
- * - normal: 置く(★×(1−危険) − 危険×今の★)・山分け(★1)・捨てる(0)の一番よいもの。今の★(3回戦は×2で見積もり)が10以上で止める。
+ * - normal: 置く(★×(1−危険) − 危険×今の★)と山分け(★1)の良い方(捨てることはできない。渡せる相手がいなければ置くしかない)。今の★(3回戦は×2で見積もり)が10以上で止める。
  *   引く山は見込みが一番よい山。
  * - hard: normal に加えて、止めるかどうかを「次の1枚の見込み」(と今の★の大きさ)で決め、山分けの相手は点の低い人を選ぶ。
  * 看守のイベント・言い当てもそれぞれ簡単な見込みで選ぶ。
@@ -18,7 +18,6 @@ export type V12CpuAction =
   | { readonly type: 'draw'; readonly deck: V12DeckId }
   | { readonly type: 'stop' }
   | { readonly type: 'place'; readonly toId: string | null }
-  | { readonly type: 'discard' }
   | { readonly type: 'challenge'; readonly guess: readonly number[] }
   | { readonly type: 'guardAddJoin'; readonly deck: V12DeckId | null }
   | { readonly type: 'guardKeep'; readonly keep: boolean }
@@ -80,7 +79,7 @@ function knownHandNumbers(view: V12View, me: string): number[] {
   return view.events.flatMap((e) => (e.kind === 'place' && e.playerId === me && e.result === 'out' && e.cause === 'hand' ? [e.card.number] : []));
 }
 
-/** 山 d から1枚引いたときの見込み(置く/山分け/捨てるの良い方の平均)。 */
+/** 山 d から1枚引いたときの見込み(置く/山分けの良い方の平均。渡せない数字は置くしかない)。 */
 export function v12DeckValue(view: V12View, me: V12PlayerView, d: V12DeckId, unseen: readonly number[] = v12UnseenCounts(view)): number {
   const spec = v12DeckSpec(d);
   let sum = 0;
@@ -90,7 +89,7 @@ export function v12DeckValue(view: V12View, me: V12PlayerView, d: V12DeckId, uns
     const k = unseen[n] ?? 0;
     if (k === 0) continue;
     const canGive = others.some((p) => !(p.hand ?? []).some((c) => c.number === n) && !p.field.some((f) => f.card.number === n));
-    sum += k * Math.max(selfValue(view, me, { number: n, stars: spec.stars }, unseen), canGive ? V12_SHARE : -Infinity, 0);
+    sum += k * Math.max(selfValue(view, me, { number: n, stars: spec.stars }, unseen), canGive ? V12_SHARE : -Infinity);
     w += k;
   }
   return w === 0 ? 0 : sum / w;
@@ -205,7 +204,6 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
     if (level === 'easy') {
       const r = rng();
       if (safe.length > 0 && r < 0.4) return { type: 'place', toId: safe[Math.floor(rng() * safe.length)]!.playerId };
-      if (r > 0.9) return { type: 'discard' };
       return { type: 'place', toId: null };
     }
     const self = selfValue(view, me, card, unseen);
@@ -214,7 +212,6 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
       const to = level === 'hard' ? safe.reduce((a, b) => (b.total + b.roundYears < a.total + a.roundYears ? b : a)) : safe[0]!;
       return { type: 'place', toId: to.playerId };
     }
-    if (self < 0) return { type: 'discard' };
     return { type: 'place', toId: null };
   }
 
@@ -230,7 +227,7 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
     }
     case 'hard': {
       const d = bestDeck(view, me, unseen);
-      // 捨てればただなので見込みはほぼ0以上。看守(②罪の交換は必ず場に置く)の危なさの分、今の★が大きいか見込みが小さければ止める。
+      // 引いたら必ず出すので、次の1枚の見込みがマイナス(か小さい)、または今の★が大きければ止める。
       if (d === null || v12DeckValue(view, me, d, unseen) <= 0.3 || me.roundYears * view.roundMultiplier >= 14) return { type: 'stop' };
       return { type: 'draw', deck: d };
     }

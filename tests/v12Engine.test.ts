@@ -4,7 +4,6 @@ import {
   buildV12NumberDecks,
   challengeV12,
   createGameStateV12,
-  discardV12,
   drawV12,
   guardAddJoinV12,
   guardEscapeV12,
@@ -153,11 +152,24 @@ describe('ver12 turns', () => {
     expect(placeV12(state, 'a', 'd')).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
   });
 
-  it('discarding is always allowed; the round ends when every deck is empty', () => {
+  it('a drawn card cannot be discarded: place or share only; with nobody to share with, you must place it (even into an out)', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { light: [card(5)], normal: [], heavy: [] });
-    drawV12(state, 'a', 'light');
-    expect(discardV12(state, 'a').ok).toBe(true);
+    setup(state, HANDS, { light: [card(5), card(1)], normal: [], heavy: [] });
+    state.players.b!.field = [{ card: card(1), fromId: null, bonus: 0 }];
+    state.players.c!.hand = [card(1), card(9), card(14)];
+    drawV12(state, 'a', 'light'); // 1: a の手札にある。b は場に1、c は手札に1 → 渡せる相手なし
+    expect(stopV12(state, 'a')).toMatchObject({ ok: false, code: 'MUST_PLACE' });
+    expect(drawV12(state, 'a', 'light')).toMatchObject({ ok: false, code: 'MUST_PLACE' });
+    const view = toV12View(state, 'a');
+    expect(view.safeGiveTargets).toEqual([]);
+    for (const level of ['easy', 'normal', 'hard'] as const) {
+      expect(decideV12CpuAction({ playerId: 'a', level, view, rng: seededRng(2) })).toEqual({ type: 'place', toId: null });
+    }
+    expect(placeV12(state, 'a', null).ok).toBe(true);
+    expect(state.players.a!.status).toBe('out');
+    challengeV12(state, 'a', null);
+    drawV12(state, 'b', 'light'); // 最後の1枚 → 山札が全部尽きて回戦終了
+    placeV12(state, 'b', 'c');
     expect(state.phase).toBe('round_end');
   });
 });
@@ -301,9 +313,7 @@ describe('ver12 CPU', () => {
                 ? drawV12(state, id, a.deck)
                 : a.type === 'place'
                   ? placeV12(state, id, a.toId)
-                  : a.type === 'discard'
-                    ? discardV12(state, id)
-                    : a.type === 'stop'
+                  : a.type === 'stop'
                       ? stopV12(state, id)
                       : a.type === 'challenge'
                         ? challengeV12(state, id, a.guess)

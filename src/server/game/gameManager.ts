@@ -82,7 +82,6 @@ import {
   advanceFromRoundEndV12,
   challengeV12,
   createGameStateV12,
-  discardV12,
   drawV12,
   guardAddJoinV12,
   guardEscapeV12,
@@ -192,10 +191,6 @@ export class GameManager {
 
   placeV12(room: Room, playerId: string, toId: string | null): StoreResult<null> {
     return this.v12Op(room, (s) => placeV12(s, playerId, toId));
-  }
-
-  discardV12(room: Room, playerId: string): StoreResult<null> {
-    return this.v12Op(room, (s) => discardV12(s, playerId));
   }
 
   stopV12(room: Room, playerId: string): StoreResult<null> {

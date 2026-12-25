@@ -57,8 +57,7 @@ describe('server: a ver12 game with 1 human + 2 CPUs over sockets', () => {
         else if (v.turnPlayerId === me) {
           if (v.pendingCard !== null) {
             const to = v.safeGiveTargets[0];
-            if (to !== undefined) client.emit('v12:place', { toId: to });
-            else client.emit('v12:discard');
+            client.emit('v12:place', { toId: to ?? null });
           } else if (mine.field.length + mine.tokens < 2 && firstDeck !== null) client.emit('v12:draw', { deck: firstDeck });
           else client.emit('v12:stop');
         } else if (v.phase === 'round_end' && !v.roundResultReadyIds.includes(me)) {

@@ -270,7 +270,6 @@ export function registerSocketHandlers(
     socket.on('v12:place', (payload) =>
       void onV7((room, id) => gameManager.placeV12(room, id, typeof payload?.toId === 'string' ? payload.toId : null))(),
     );
-    socket.on('v12:discard', () => void onV7((room, id) => gameManager.discardV12(room, id))());
     socket.on('v12:stop', () => void onV7((room, id) => gameManager.stopV12(room, id))());
     socket.on('v12:challenge', (payload) => void onV7((room, id) => gameManager.challengeV12(room, id, guessOf(payload?.guess)))());
     socket.on('v12:guardAdd', (payload) =>

@@ -9,7 +9,8 @@
  *   1. 自分の場に置く: 山の★。自分の手札か自分の場(渡された札も)と同じ数字ならアウト。
  *   2. 山分け: 他の人の場に横向きに置く。渡された人も渡した人も★1(渡した人はトークン)。
  *      相手の手札か場と同じ数字を渡したら、渡した人が特殊アウト。渡された枚数の差は1枚まで(まだ続けている人、本人を除く)。
- *   3. 捨てる(表向き)。
+ *   捨てることはできない(2026-12-25 オーナー決定「引いたからには出そう。自分がアウトになるとしても」)。
+ *   渡せる相手がいなければ、自分の場に置くしかない。
  * - 看守札を引いたら、その手番は看守のイベントで終わる(対象はまだ止めていない・アウトしていない人)。
  *   ① 罪の上乗せ: 場に札がある人は、1枚払って参加できる。好きな山から1枚引き、表にする(自分の場に置く)か捨てるかを選ぶ。
  *      表にしてアウトにならなければ、その札の★に加えて★2。
@@ -127,7 +128,7 @@ export type V12Event =
       readonly playerId: string;
       readonly card: V12Card;
       readonly toId: string | null;
-      readonly result: 'safe' | 'out' | 'given' | 'specialOut' | 'discarded';
+      readonly result: 'safe' | 'out' | 'given' | 'specialOut';
       readonly cause: V12OutCause | null;
       readonly lostYears: number;
     }
@@ -518,19 +519,6 @@ export function placeV12(state: GameStateV12, playerId: string, toId: string | n
     me.field.push({ card, fromId: null, bonus: 0 });
     state.events.push({ kind: 'place', seq: ++state.eventSeq, playerId, card, toId: null, result: 'safe', cause: null, lostYears: 0 });
   }
-  afterAction(state, playerId);
-  return { ok: true };
-}
-
-/** 捨てる(表向き、★なし)。いつでも選べる。 */
-export function discardV12(state: GameStateV12, playerId: string): V12Result {
-  const bad = checkTurn(state, playerId);
-  if (bad !== null) return bad;
-  const card = state.pendingCard;
-  if (card === null) return fail('NO_CARD', '先に山札から1枚引いてください');
-  state.pendingCard = null;
-  state.discard.push(card);
-  state.events.push({ kind: 'place', seq: ++state.eventSeq, playerId, card, toId: null, result: 'discarded', cause: null, lostYears: 0 });
   afterAction(state, playerId);
   return { ok: true };
 }

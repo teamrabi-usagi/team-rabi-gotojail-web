@@ -2,7 +2,7 @@
  * ver12(3つの山札)のゲーム画面。サーバーから届く本人視点のビュー(`v12:view`)だけで描く。
  * - 3つの山札の残り枚数、他の人の手札(自分のは裏)、各自の場(渡された札は横向き)、自分だけ知っている札(本人にだけ)。
  * - 回戦の準備: 自分だけ知っている札を取る山を選ぶ。
- * - 手番: 「止める」か「好きな山から1枚引く」。引いたら「自分の場に置く」「○○に山分け」「捨てる」。
+ * - 手番: 「止める」か「好きな山から1枚引く」。引いたら「自分の場に置く」か「○○に山分け」(捨てられない)。
  * - 看守札: 引いたら全員に効果を出し、①③の参加・①の表にする/捨てる・②の山は各自が選ぶ。結果は全員にまとめて見せる。
  * - 言い当て(アウトした人): 数字を2つ選ぶ。手錠が外れた人は「★7」。3回戦は★×2。
  */
@@ -37,7 +37,6 @@ export interface V12Callbacks {
   readonly onSecret: (deck: V12DeckId) => void;
   readonly onDraw: (deck: V12DeckId) => void;
   readonly onPlace: (toId: string | null) => void;
-  readonly onDiscard: () => void;
   readonly onStop: () => void;
   readonly onChallenge: (guess: number[] | null) => void;
   readonly onGuardAdd: (deck: V12DeckId | null) => void;
@@ -174,8 +173,6 @@ function eventText(view: V12View, ctx: V12Context, e: V12Event): string {
           return `${name}が ${cardName(e.card)} を${who(view, ctx, e.toId!)}に山分け(お互い★${V12_SHARE})`;
         case 'safe':
           return `${name}が ${cardName(e.card)} を自分の場に置いた(+★${e.card.stars})`;
-        case 'discarded':
-          return `${name}が ${cardName(e.card)} を捨てた`;
         case 'out':
           return `📣 ${name}が ${cardName(e.card)} を自分の場に置いてアウト!(${e.cause === 'hand' ? '手札' : '場'}に同じ数字。★${e.lostYears}を失った)`;
         case 'specialOut':
@@ -224,7 +221,7 @@ function deckStrip(view: V12View): HTMLElement {
     el(
       'div',
       'v10-comp-note',
-      `山分けはお互い★${V12_SHARE}。各山に看守札が1枚(①罪の上乗せ②罪の交換③脱獄の企て)。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。3回戦は★×2。`,
+      `引いた札は捨てられない(自分の場に置くか山分け)。山分けはお互い★${V12_SHARE}。各山に看守札が1枚(①罪の上乗せ②罪の交換③脱獄の企て)。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。3回戦は★×2。`,
     ),
   );
   return strip;
@@ -424,15 +421,13 @@ function actionPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): H
         ? `${who(view, ctx, p.playerId)}には渡せない(渡された枚数の差は1枚まで)`
         : safe
           ? `${who(view, ctx, p.playerId)}に山分け(お互い★${V12_SHARE})`
-          : `⚠ ${who(view, ctx, p.playerId)}に渡す(相手の手札か場に${card.number} → あなたが特殊アウト)`;
-      const b = el('button', safe ? 'secondary' : 'secondary v12-danger', label);
-      b.disabled = !balanced;
+          : `${who(view, ctx, p.playerId)}には渡せない(相手の手札か場に${card.number}がある)`;
+      const b = el('button', 'secondary', label);
+      b.disabled = !safe;
       b.addEventListener('click', () => callbacks.onPlace(p.playerId));
       opts.appendChild(b);
     }
-    const discard = el('button', 'secondary', '🗑 捨てる(★なし)');
-    discard.addEventListener('click', callbacks.onDiscard);
-    opts.appendChild(discard);
+    if (view.safeGiveTargets.length === 0) opts.appendChild(el('div', 'lobby-note', '渡せる相手がいないので、自分の場に置くしかありません(捨てることはできません)。'));
     body.appendChild(opts);
   }
   panel.appendChild(body);

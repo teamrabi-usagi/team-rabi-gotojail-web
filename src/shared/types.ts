@@ -179,8 +179,6 @@ export interface ClientToServerEvents {
   'v12:draw': (payload: { deck: V12DeckId }) => void;
   /** ver12: 引いた札を置く。toId=null は自分の場、それ以外はその人の場に山分け。 */
   'v12:place': (payload: { toId: string | null }) => void;
-  /** ver12: 引いた札を捨てる。 */
-  'v12:discard': () => void;
   /** ver12: 止める。 */
   'v12:stop': () => void;
   /** ver12: アウトした直後の言い当て(数字2つ)。guess=null はパス。 */
