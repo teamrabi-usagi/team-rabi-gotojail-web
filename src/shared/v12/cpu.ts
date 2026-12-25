@@ -84,11 +84,12 @@ export function v12DeckValue(view: V12View, me: V12PlayerView, d: V12DeckId, uns
   const spec = v12DeckSpec(d);
   let sum = 0;
   let w = 0;
-  // どの数字でも渡せるので、まだ続けている他の人がいれば山分けできる(枚数の差の条件は近似で無視)。
-  const canGive = view.players.some((p) => p.playerId !== me.playerId && p.status === 'active');
+  // 山分けできるのは、まだ続けている他の人で、手札にも場にも同じ数字が無い人(枚数の差の条件は近似で無視)。
+  const others = view.players.filter((p) => p.playerId !== me.playerId && p.status === 'active');
   for (let n = spec.from; n <= spec.to; n++) {
     const k = unseen[n] ?? 0;
     if (k === 0) continue;
+    const canGive = others.some((p) => !(p.hand ?? []).some((c) => c.number === n) && !p.field.some((f) => f.card.number === n));
     sum += k * Math.max(selfValue(view, me, { number: n, stars: spec.stars }, unseen), canGive ? V12_SHARE : -Infinity);
     w += k;
   }
@@ -200,7 +201,7 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
 
   if (view.pendingCard !== null) {
     const card = view.pendingCard;
-    const safe = view.players.filter((p) => view.balanceTargets.includes(p.playerId));
+    const safe = view.players.filter((p) => view.giveTargets.includes(p.playerId));
     if (level === 'easy') {
       const r = rng();
       if (safe.length > 0 && r < 0.4) return { type: 'place', toId: safe[Math.floor(rng() * safe.length)]!.playerId };

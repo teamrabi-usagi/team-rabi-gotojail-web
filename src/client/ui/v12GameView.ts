@@ -228,7 +228,7 @@ function deckStrip(view: V12View): HTMLElement {
     el(
       'div',
       'v10-comp-note',
-      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。どの数字でも渡せる)。山分けはお互い★${V12_SHARE}。渡された札はアウトの原因にならない。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③脱獄の企て)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。3回戦は★×2。同点は手錠が外れている人の勝ち。${view.pardonEnabled ? '2〜3人なので、各回戦1回目のアウトは見逃し(札は捨て、その山はその回戦もう引けない)。' : ''}`,
+      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。相手の手札か場と同じ数字は渡せない)。山分けはお互い★${V12_SHARE}。渡された札はアウトの原因にならない。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③脱獄の企て)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。3回戦は★×2。同点は手錠が外れている人の勝ち。${view.pardonEnabled ? '2〜3人なので、各回戦1回目のアウトは見逃し(札は捨て、その山はその回戦もう引けない)。' : ''}`,
     ),
   );
   return strip;
@@ -429,15 +429,18 @@ function actionPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): H
     for (const p of view.players) {
       if (p.playerId === view.viewerPlayerId || p.status !== 'active') continue;
       const balanced = view.balanceTargets.includes(p.playerId);
-      const label = balanced
+      const ok = view.giveTargets.includes(p.playerId);
+      const label = ok
         ? `${who(view, ctx, p.playerId)}に山分け(お互い★${V12_SHARE})`
-        : `${who(view, ctx, p.playerId)}には渡せない(渡された枚数の差は1枚まで)`;
+        : balanced
+          ? `${who(view, ctx, p.playerId)}には渡せない(手札か場に${card.number}がある)`
+          : `${who(view, ctx, p.playerId)}には渡せない(渡された枚数の差は1枚まで)`;
       const b = el('button', 'secondary', label);
-      b.disabled = !balanced;
+      b.disabled = !ok;
       b.addEventListener('click', () => callbacks.onPlace(p.playerId));
       opts.appendChild(b);
     }
-    if (view.balanceTargets.length === 0) opts.appendChild(el('div', 'lobby-note', '渡せる相手がいないので、自分の場に置くしかありません(捨てることはできません)。'));
+    if (view.giveTargets.length === 0) opts.appendChild(el('div', 'lobby-note', '渡せる相手がいないので、自分の場に置くしかありません(捨てることはできません)。'));
     body.appendChild(opts);
   }
   panel.appendChild(body);

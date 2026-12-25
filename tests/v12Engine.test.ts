@@ -14,6 +14,7 @@ import {
   V12_TOTAL_ROUNDS,
   V12_UNCUFFED_BONUS,
   v12BalanceTargets,
+  v12GiveTargets,
   v12ChallengerId,
   v12DeckOfNumber,
   v12FinalScore,
@@ -127,18 +128,28 @@ describe('ver12 turns', () => {
     expect(state.events.at(-1)).toMatchObject({ result: 'out', cause: 'field' });
   });
 
-  it('any number can be shared (no special out), only to players still in', () => {
+  it('a number the receiver has (hand, upright or sideways field card) cannot be shared (no special out); only players still in', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { heavy: [card(13), card(13)] });
-    drawV12(state, 'a', 'heavy'); // 13 は b の手札にある → それでも渡せる
-    expect(placeV12(state, 'a', 'b').ok).toBe(true);
-    expect(state.players.a!.status).toBe('active');
-    expect(state.players.b!.field.map((f) => f.card.number)).toEqual([13]);
-    expect(state.events.at(-1)).toMatchObject({ result: 'given', toId: 'b' });
-    stopV12(state, 'b');
-    drawV12(state, 'c', 'heavy');
-    expect(v12BalanceTargets(state, 'c')).toEqual(['a']); // 止めた b には渡せない
-    expect(placeV12(state, 'c', 'b')).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
+    setup(state, HANDS, { heavy: [card(15), card(15), card(13)] });
+    drawV12(state, 'a', 'heavy'); // 13 は b の手札にある → b には渡せない
+    expect(v12GiveTargets(state, 'a', state.pendingCard!)).toEqual(['c']);
+    expect(toV12View(state, 'a').giveTargets).toEqual(['c']);
+    expect(placeV12(state, 'a', 'b')).toMatchObject({ ok: false, code: 'SAME_NUMBER' });
+    expect(state.players.a!.status).toBe('active'); // 特殊アウトはない
+    expect(placeV12(state, 'a', 'c').ok).toBe(true);
+    // a の場に横向きの15がある(渡された札も数字として数える)
+    state.players.a!.field = [{ card: card(15), fromId: 'c', bonus: 0 }];
+    drawV12(state, 'b', 'heavy'); // 15: 枚数の差で渡せるのは a だけだが、a の場に15 → 渡せる相手なし
+    expect(v12BalanceTargets(state, 'b')).toEqual(['a']);
+    expect(toV12View(state, 'b').giveTargets).toEqual([]);
+    expect(placeV12(state, 'b', 'a')).toMatchObject({ ok: false, code: 'SAME_NUMBER' });
+    expect(placeV12(state, 'b', null).ok).toBe(true); // 自分に置くしかない
+    stopV12(state, 'c');
+    stopV12(state, 'a');
+    state.decks.heavy.push(card(14));
+    drawV12(state, 'b', 'heavy');
+    expect(v12BalanceTargets(state, 'b')).toEqual([]); // 止めた a・c には渡せない
+    expect(placeV12(state, 'b', 'c')).toMatchObject({ ok: false, code: 'INVALID_TARGET' });
   });
 
   it('received counts may differ by at most 1 (among players still in, not counting the giver)', () => {
@@ -386,10 +397,10 @@ describe('ver12 handcuff, scoring and start player', () => {
   it('the first player to go out starts the next round', () => {
     const rng = seededRng(10);
     const state = createGameStateV12(['a', 'b', 'c'], rng);
-    setup(state, HANDS, { light: [card(5), card(3)], normal: [card(10)], heavy: [card(13)] });
+    setup(state, HANDS, { light: [card(5), card(4)], normal: [card(10)], heavy: [card(15)] });
     drawV12(state, 'a', 'heavy');
     placeV12(state, 'a', 'b'); // a は山分け
-    drawV12(state, 'b', 'light'); // 3
+    drawV12(state, 'b', 'light'); // 4
     placeV12(state, 'b', 'c'); // b も山分け
     drawV12(state, 'c', 'light'); // 5
     placeV12(state, 'c', null);

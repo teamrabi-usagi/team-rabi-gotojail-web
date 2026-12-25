@@ -55,7 +55,7 @@ describe('server: a ver12 game with 1 human + 2 CPUs over sockets', () => {
         } else if (v.challengerId === me) client.emit('v12:challenge', { guess: [1, 7] });
         else if (v.turnPlayerId === me) {
           if (v.pendingCard !== null) {
-            const to = v.balanceTargets[0];
+            const to = v.giveTargets[0];
             client.emit('v12:place', { toId: to ?? null });
           } else if (mine.field.length + mine.tokens < 2 && firstDeck !== null) client.emit('v12:draw', { deck: firstDeck });
           else client.emit('v12:stop');

@@ -8,7 +8,10 @@
  * - 手番(時計回り): 「止める」か「好きな山から1枚引く」。引いた札は次の2つから選ぶ(捨てることはできない)。
  *   1. 自分の場に置く(縦): 山の★。自分の手札か、自分で縦に置いた札と同じ数字ならアウト(渡された札はアウトの原因にならない)。
  *   2. 山分け: まだ続けている他の人の場に横向きに置く。渡された人も渡した人も★1(渡した人はトークン)。
- *      どの数字でも渡せる。渡された枚数の差は1枚まで(まだ続けている人、本人を除く)。
+ *      相手の手札か相手の場(縦の札も横向きの札も)と同じ数字は渡せない(特殊アウトはなし。渡せないだけ。2026-12-25 オーナー決定で戻した)。
+ *      渡された枚数の差は1枚まで(まだ続けている人、本人を除く)。
+ *      (紙版のみの仮決め: うっかり渡したら、その場で気づけば渡した人の場に縦に置き直す(かぶればアウト)。次の手番が始まったらそのまま。
+ *       Web版はルール層で渡せないようにしている)
  *   渡せる相手がいなければ、自分の場に置くしかない。
  * - スタートプレイヤー: その回戦で最初にアウトした人が次の回戦のスタート。アウトした人がいなければ順番に交代(仮決め)。
  * - 看守のイベントで、引いた人の手番は終わる(対象はまだ止めていない人。①はアウトした人も参加できる)。
@@ -404,6 +407,14 @@ export function v12Clashes(p: V12PlayerState, number: number): boolean {
 }
 
 /** 渡された枚数の差を1枚までにするため、いま渡せる相手(まだ続けている人のうち渡された枚数が一番少ない人。本人を除く)。数字は問わない。 */
+/** その札を渡せる相手(枚数の差の条件を満たし、相手の手札にも場にも同じ数字が無い人)。 */
+export function v12GiveTargets(state: GameStateV12, giverId: string, card: V12Card): string[] {
+  return v12BalanceTargets(state, giverId).filter((id) => {
+    const p = state.players[id]!;
+    return !p.hand.some((c) => c.number === card.number) && !p.field.some((f) => f.card.number === card.number);
+  });
+}
+
 export function v12BalanceTargets(state: GameStateV12, giverId: string): string[] {
   const others = activeIds(state).filter((id) => id !== giverId);
   if (others.length === 0) return [];
@@ -507,7 +518,10 @@ export function placeV12(state: GameStateV12, playerId: string, toId: string | n
     if (!v12BalanceTargets(state, playerId).includes(toId)) {
       return fail('INVALID_TARGET', 'その人には渡せません(まだ続けている人で、渡された枚数が一番少ない人だけ)');
     }
-    // どの数字でも渡せる(渡された札はアウトの原因にならない)。
+    if (!v12GiveTargets(state, playerId, card).includes(toId)) {
+      return fail('SAME_NUMBER', 'その人の手札か場に同じ数字があるので渡せません');
+    }
+    // 渡された札は、渡された人のアウトの原因にならない。
     state.pendingCard = null;
     const target = state.players[toId]!;
     target.field.push({ card, fromId: playerId, bonus: 0 });

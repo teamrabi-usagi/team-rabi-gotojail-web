@@ -6,6 +6,7 @@
 
 import {
   v12BalanceTargets,
+  v12GiveTargets,
   v12ChallengerId,
   v12FinalScore,
   v12PardonEnabled,
@@ -71,6 +72,8 @@ export interface V12View {
   readonly pendingCard: V12Card | null;
   /** 手番の人が引いた札を渡せる相手(まだ続けている人で、渡された枚数の差の条件を満たす人。数字は問わない)。 */
   readonly balanceTargets: readonly string[];
+  /** そのうち、手札にも場にも同じ数字が無くて実際に渡せる相手。 */
+  readonly giveTargets: readonly string[];
   /** 看守イベント山の残り枚数。 */
   readonly eventDeckCount: number;
   readonly guard: V12GuardView | null;
@@ -102,6 +105,7 @@ export function toV12View(state: GameStateV12, viewerPlayerId: string): V12View 
     challengerId: v12ChallengerId(state),
     pendingCard: state.pendingCard,
     balanceTargets: state.pendingCard !== null && turn !== null ? v12BalanceTargets(state, turn) : [],
+    giveTargets: state.pendingCard !== null && turn !== null ? v12GiveTargets(state, turn, state.pendingCard) : [],
     eventDeckCount: state.eventDeck.length,
     guard:
       g === null
