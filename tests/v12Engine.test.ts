@@ -7,7 +7,6 @@ import {
   drawV12,
   guardAddJoinV12,
   guardEscapeV12,
-  guardKeepV12,
   guardSwapV12,
   placeV12,
   stopV12,
@@ -211,7 +210,7 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
     expect(state.eventDeck).toEqual([]);
   });
 
-  it('① add: anyone not stopped joins without discarding (out players too); keep → ★ + 1, an out player scores ★1 only', () => {
+  it('① add: anyone not stopped joins without paying (out players too); a safe card goes to the field with ★ + 1, an out player scores ★1 only', () => {
     const state = started(['a', 'b', 'c', 'd']);
     setup(state, { ...HANDS, d: [4, 10, 15] }, { light: [card(4), guardCard('light')], heavy: [card(15), card(14)], normal: [card(10), card(11)] }, ['add']);
     state.players.a!.field = [{ card: card(9), fromId: null, bonus: 0 }, { card: card(10), fromId: 'c', bonus: 0 }];
@@ -223,14 +222,10 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
     expect(state.guard!.kind).toBe('add');
     expect(state.guard!.eligibleIds).toEqual(['a', 'b', 'd']);
     expect(guardAddJoinV12(state, 'c', 'heavy')).toMatchObject({ ok: false, code: 'NOT_ELIGIBLE' });
-    expect(guardAddJoinV12(state, 'a', 'heavy').ok).toBe(true); // 14 を引く。場の札は捨てない
-    expect(toV12View(state, 'a').guard!.mine!.drawn!.number).toBe(14);
-    expect(toV12View(state, 'b').guard!.mine!.drawn).toBeNull(); // 他人の引いた札は見えない
-    expect(guardKeepV12(state, 'a', true).ok).toBe(true);
+    expect(guardAddJoinV12(state, 'a', 'heavy').ok).toBe(true); // 場の札は払わない
+    expect(toV12View(state, 'a').guard!.mine!.drawn).toBeNull(); // 本人にもまだ見えない
     expect(guardAddJoinV12(state, 'b', null).ok).toBe(true); // 参加しない
     expect(guardAddJoinV12(state, 'd', 'normal').ok).toBe(true); // 11(d の手札にない)
-    expect(state.guard!.choices.a!.paid).toBeNull(); // 誰も払わない
-    expect(guardKeepV12(state, 'd', true).ok).toBe(true);
     expect(state.phase).toBe('round_active');
     expect(state.players.a!.field.map((f) => f.card.number)).toEqual([9, 10, 14]);
     expect(v12RoundYears(state.players.a!)).toBe(3 + 1 + 4 + 1);
@@ -240,21 +235,25 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
     expect(v12TurnPlayerId(state)).toBe('b'); // 引いた人の手番はイベントで終わる
   });
 
-  it('① add: a card discarded face-down stays hidden from others; kept cards are revealed to all', () => {
+  it('① add: no keep/discard choice — cards are drawn and opened together once everyone has chosen; a clash is an out', () => {
     const state = started(['a', 'b', 'c']);
-    setup(state, HANDS, { light: [guardCard('light')], heavy: [card(15), card(14)] }, ['add']);
+    setup(state, HANDS, { light: [guardCard('light')], heavy: [card(13), card(14)] }, ['add']);
+    state.players.b!.field = [{ card: card(9), fromId: null, bonus: 0 }];
     drawV12(state, 'a', 'light');
-    guardAddJoinV12(state, 'a', 'heavy'); // 14
-    guardKeepV12(state, 'a', false); // 伏せたまま捨てる
-    guardAddJoinV12(state, 'b', 'heavy'); // 15
-    guardKeepV12(state, 'b', true); // 表にする → 15(★4)+1
-    guardAddJoinV12(state, 'c', null);
-    expect(v12RoundYears(state.players.b!)).toBe(4 + 1);
-    const byB = toV12View(state, 'b').lastGuard!.results;
-    const byA = toV12View(state, 'a').lastGuard!.results;
-    expect(byB[0]).toMatchObject({ playerId: 'a', outcome: 'discarded', drawn: null });
-    expect(byA[0]!.drawn!.number).toBe(14); // 本人には見える
-    expect(byA[1]!.drawn!.number).toBe(15); // 表にした札は全員に見える
+    guardAddJoinV12(state, 'a', 'heavy');
+    guardAddJoinV12(state, 'b', 'heavy');
+    expect(state.decks.heavy.length).toBe(2); // まだ誰も引いていない
+    expect(toV12View(state, 'b').guard!.mine!.drawn).toBeNull();
+    guardAddJoinV12(state, 'c', null); // 全員そろう → せーので一斉にオープン
+    expect(state.phase).toBe('round_active');
+    // 席順に引く: a は14(セーフ → ★4+1)、b は13(手札にある → アウト)
+    expect(v12RoundYears(state.players.a!)).toBe(4 + 1);
+    expect(state.players.b!.status).toBe('out');
+    expect(state.lastGuard!.results.map((r) => [r.playerId, r.outcome, r.drawn?.number])).toEqual([
+      ['a', 'safe', 14],
+      ['b', 'out', 13],
+      ['c', 'pass', undefined],
+    ]);
   });
 
   it('① add: an out player who reveals a hand number gets nothing', () => {
@@ -266,7 +265,6 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
     guardAddJoinV12(state, 'a', null);
     guardAddJoinV12(state, 'b', null);
     guardAddJoinV12(state, 'c', 'heavy'); // 14 は c の手札
-    guardKeepV12(state, 'c', true);
     expect(state.lastGuard!.results.map((r) => r.outcome)).toEqual(['pass', 'pass', 'outMiss']);
     expect(v12RoundYears(state.players.c!)).toBe(0);
   });
@@ -527,9 +525,7 @@ describe('ver12 CPU', () => {
                     ? challengeV12(state, id, a.guess)
                     : a.type === 'guardAddJoin'
                       ? guardAddJoinV12(state, id, a.deck)
-                      : a.type === 'guardKeep'
-                        ? guardKeepV12(state, id, a.keep)
-                        : a.type === 'guardSwap'
+                      : a.type === 'guardSwap'
                           ? guardSwapV12(state, id, a.deck)
                           : a.type === 'guardEscape'
                             ? guardEscapeV12(state, id, a.guess)

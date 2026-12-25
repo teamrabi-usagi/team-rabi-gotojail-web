@@ -127,9 +127,6 @@ export function startCpuDriver(
       case 'guardAddJoin':
         ok = gameManager.guardAddV12(room, cpu.id, action.deck).ok;
         break;
-      case 'guardKeep':
-        ok = gameManager.guardKeepV12(room, cpu.id, action.keep).ok;
-        break;
       case 'guardSwap':
         ok = gameManager.guardSwapV12(room, cpu.id, action.deck).ok;
         break;

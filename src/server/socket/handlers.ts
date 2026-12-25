@@ -273,7 +273,6 @@ export function registerSocketHandlers(
     socket.on('v12:guardAdd', (payload) =>
       void onV7((room, id) => gameManager.guardAddV12(room, id, isV12DeckId(payload?.deck) ? payload.deck : null))(),
     );
-    socket.on('v12:guardKeep', (payload) => void onV7((room, id) => gameManager.guardKeepV12(room, id, payload?.keep === true))());
     socket.on('v12:guardSwap', (payload) =>
       void onV7((room, id) => gameManager.guardSwapV12(room, id, isV12DeckId(payload?.deck) ? payload.deck : null, payOf(payload?.payCardId)))(),
     );

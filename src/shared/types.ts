@@ -183,11 +183,9 @@ export interface ClientToServerEvents {
   'v12:challenge': (payload: { guess: number[] | null }) => void;
   /** ver12 看守①罪の上乗せ: 参加する山(null は参加しない)。 */
   'v12:guardAdd': (payload: { deck: V12DeckId | null }) => void;
-  /** ver12 看守①罪の上乗せ: 引いた札を表にするか(false は捨てる)。 */
-  'v12:guardKeep': (payload: { keep: boolean }) => void;
   /** ver12 看守②罪の交換: 引く山。 */
   'v12:guardSwap': (payload: { deck: V12DeckId | null; payCardId?: number | null }) => void;
-  /** ver12 看守③脱獄の企て: 数字2つ(null は参加しない)。 */
+  /** ver12 看守③罪の取引: 数字2つ(null は参加しない)。 */
   'v12:guardEscape': (payload: { guess: number[] | null; payCardId?: number | null }) => void;
 }
 

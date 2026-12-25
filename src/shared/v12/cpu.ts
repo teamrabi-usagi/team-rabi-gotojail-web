@@ -19,7 +19,6 @@ export type V12CpuAction =
   | { readonly type: 'place'; readonly toId: string | null }
   | { readonly type: 'challenge'; readonly guess: readonly number[] }
   | { readonly type: 'guardAddJoin'; readonly deck: V12DeckId | null }
-  | { readonly type: 'guardKeep'; readonly keep: boolean }
   | { readonly type: 'guardSwap'; readonly deck: V12DeckId | null }
   | { readonly type: 'guardEscape'; readonly guess: readonly number[] | null }
   | { readonly type: 'readRoundResult' }
@@ -155,17 +154,28 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
     const decks = nonEmptyDecks(view);
     switch (g.kind) {
       case 'add': {
-        const drawn = g.mine?.drawn ?? null;
-        if (drawn !== null) {
-          if (level === 'easy') return { type: 'guardKeep', keep: rng() < 0.5 };
-          // アウト中の人は失うものがないので、手札と同じ数字と分かっていなければ表にする。
-          if (me.status === 'out') return { type: 'guardKeep', keep: v12HandRisk(view, me, drawn.number, unseen) < 1 };
-          return { type: 'guardKeep', keep: selfValue(view, me, drawn, unseen, V12_ADD_BONUS) > 0 };
-        }
         if (decks.length === 0) return { type: 'guardAddJoin', deck: null };
         if (level === 'easy') return { type: 'guardAddJoin', deck: rng() < 0.5 ? decks[Math.floor(rng() * decks.length)]! : null };
-        // 場の札を捨てずに参加でき、引いた札は見てから捨てられるので、基本は参加する。
-        return { type: 'guardAddJoin', deck: bestDeck(view, me, unseen) ?? decks[0]! };
+        // 引いた札は見ずに必ず場に置くので、山ごとに「(1−危険)×(★+1) − 危険×今の★」を見積もる。
+        // アウト中の人は失うものがないので、手札とかぶらない見込み×★1。場が少ない人ほど危険が小さく参加しやすい。
+        let best: { d: V12DeckId; v: number } | null = null;
+        for (const d of decks) {
+          const spec = v12DeckSpec(d);
+          let sum = 0;
+          let w = 0;
+          for (let n = spec.from; n <= spec.to; n++) {
+            const k = unseen[n] ?? 0;
+            const v =
+              me.status === 'out'
+                ? (1 - v12HandRisk(view, me, n, unseen)) * V12_ADD_BONUS
+                : selfValue(view, me, { number: n, stars: spec.stars }, unseen, V12_ADD_BONUS);
+            sum += k * v;
+            w += k;
+          }
+          const v = w === 0 ? -Infinity : sum / w;
+          if (best === null || v > best.v) best = { d, v };
+        }
+        return { type: 'guardAddJoin', deck: best !== null && best.v > 0 ? best.d : null };
       }
       case 'swap': {
         if (decks.length === 0) return { type: 'guardSwap', deck: null };

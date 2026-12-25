@@ -2,7 +2,7 @@
  * ver12(3つの山札)のゲーム画面。サーバーから届く本人視点のビュー(`v12:view`)だけで描く。
  * - 3つの山札の残り枚数、他の人の手札(自分のは裏)、各自の場(渡された札は横向き。アウトの原因にならない)。
  * - 手番: 「止める」か「好きな山から1枚引く」。引いたら「自分の場に置く」か「○○に山分け」(捨てられない)。
- * - 看守札: 「看守が来た!」→ 看守イベント山から引いたイベントを全員に出す。①③の参加・①の表にする/捨てる・②の山は各自が選ぶ。
+ * - 看守札: 「看守が来た!」→ 看守イベント山から引いたイベントを全員に出す。①②③の参加(①は何も払わず、引いた札はせーので一斉にオープン)・②③の捨てる札と山は各自が選ぶ。
  *   ①は場の札を捨てずに誰でも(アウトした人も)参加できる。②③は場の札を1枚選んで捨てて参加。結果は全員にまとめて見せる。
  * - 言い当て(アウトした人): 数字を2つ選ぶ。手錠が外れた人は「★7」。3回戦は★×2(4〜6人のとき。2〜3人は×2なし)。
  */
@@ -39,7 +39,6 @@ export interface V12Callbacks {
   readonly onStop: () => void;
   readonly onChallenge: (guess: number[] | null) => void;
   readonly onGuardAdd: (deck: V12DeckId | null) => void;
-  readonly onGuardKeep: (keep: boolean) => void;
   readonly onGuardSwap: (deck: V12DeckId | null, payCardId: number | null) => void;
   readonly onGuardEscape: (guess: number[] | null, payCardId: number | null) => void;
   readonly onRead: () => void;
@@ -53,7 +52,7 @@ export interface V12Context {
 }
 
 const GUARD_HELP: Readonly<Record<V12GuardKind, string>> = {
-  add: `🃏 誰でも参加(場の札は捨てない) → 好きな山から1枚引いて見て、表にする(セーフなら札の★+${V12_ADD_BONUS}。アウト中の人は★${V12_ADD_BONUS}だけ)か捨てる。`,
+  add: `🃏 誰でも参加(何も払わない) → 好きな山から1枚、自分も見ずに引く → せーので一斉にオープン。セーフなら場に置いて札の★+${V12_ADD_BONUS}、かぶればアウト(アウト中の人は手札と違えば★${V12_ADD_BONUS})。`,
   swap: '🔄 場の札を1枚選んで捨てて参加 → 好きな山から1枚引いて、中身を見ずに必ず自分の場へ(かぶればアウト)。',
   escape: '🔓 場の札を1枚選んで捨てて参加 → 手札の数字を2つ言い、2つとも当たれば手錠が外れる。',
 };
@@ -261,7 +260,7 @@ function deckStrip(view: V12View): HTMLElement {
     el(
       'div',
       'v10-comp-note',
-      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。相手の手札か場と同じ数字は渡せない)。山分けはお互い★${V12_SHARE}。渡された札はアウトの原因にならない。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③脱獄の企て)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。${view.pardonEnabled ? '' : '3回戦は★×2。'}同点は手錠が外れている人の勝ち。${view.pardonEnabled ? '2〜3人なので、各回戦1回目のアウトは見逃し(札は捨て、その山はその回戦もう引けない)。' : ''}`,
+      `引いた札は捨てられない(自分の場に置くか、まだ続けている人に山分け。相手の手札か場と同じ数字は渡せない)。山分けはお互い★${V12_SHARE}。渡された札はアウトの原因にならない。各山に看守札が1枚 → めくると看守イベント山(残り${view.eventDeckCount}枚: ①罪の上乗せ②罪の交換③罪の取引)から1枚。手錠が外れたらゲーム終了時★${V12_UNCUFFED_BONUS}(倍にしない)。${view.pardonEnabled ? '' : '3回戦は★×2。'}同点は手錠が外れている人の勝ち。${view.pardonEnabled ? '2〜3人なので、各回戦1回目のアウトは見逃し(札は捨て、その山はその回戦もう引けない)。' : ''}`,
     ),
   );
   return strip;
@@ -311,7 +310,7 @@ function breakdown(field: readonly V12FieldCard[], tokens: number): string {
   return `置いた★${own} + 渡された★${recv} + トークン★${tokens}`;
 }
 
-/** 数字を2つ選ぶ部品(言い当て・脱獄の企て)。 */
+/** 数字を2つ選ぶ部品(言い当て・罪の取引)。 */
 function guessPicker(view: V12View, key: string, title: string, note: string, goLabel: (g: number[]) => string, onGo: (g: number[]) => void, onPass: () => void, passLabel: string): HTMLElement {
   if (key !== guessKey) {
     guessKey = key;
@@ -385,24 +384,10 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
   const waiting = g.eligibleIds.filter((id) => !g.doneIds.includes(id)).map((id) => who(view, ctx, id));
   if (g.eligibleIds.includes(me) && !g.doneIds.includes(me)) {
     if (g.kind === 'add') {
-      const drawn = g.mine?.drawn ?? null;
-      if (drawn === null) {
-        panel.appendChild(deckButtons(view, (d) => `参加: ${deckLabel(d)}から引く`, (d) => callbacks.onGuardAdd(d)));
-        const pass = el('button', 'secondary', '参加しない');
-        pass.addEventListener('click', () => callbacks.onGuardAdd(null));
-        panel.appendChild(pass);
-      } else {
-        const row = el('div', 'v11-pending');
-        row.appendChild(cardEl(drawn, { size: 'big' }));
-        const opts = el('div', 'v11-place-options');
-        const keep = el('button', '', `表にする(自分の場へ。セーフなら★${drawn.stars}+${V12_ADD_BONUS})`);
-        keep.addEventListener('click', () => callbacks.onGuardKeep(true));
-        const drop = el('button', 'secondary', '捨てる');
-        drop.addEventListener('click', () => callbacks.onGuardKeep(false));
-        opts.append(keep, drop);
-        row.appendChild(opts);
-        panel.appendChild(row);
-      }
+      panel.appendChild(deckButtons(view, (d) => `参加: ${deckLabel(d)}から(見ずに)引く`, (d) => callbacks.onGuardAdd(d)));
+      const pass = el('button', 'secondary', '参加しない');
+      pass.addEventListener('click', () => callbacks.onGuardAdd(null));
+      panel.appendChild(pass);
     } else if (g.kind === 'swap') {
       const myBlocked = view.players.find((p) => p.playerId === me)?.blockedDeck ?? null;
       const any = V12_DECK_IDS.some((d) => view.deckCounts[d] > 0 && d !== myBlocked);
@@ -419,7 +404,7 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
         guessPicker(
           view,
           `escape:${view.roundNo}:${view.events.length}`,
-          '🔓 脱獄の企て: 手札の数字を2つ',
+          '🔓 罪の取引: 手札の数字を2つ',
           '選んだ場の札を1枚捨てて挑戦します。2つとも手札にあれば手錠が外れます。',
           (gs) => `「${gs.join('・') || '…'}」で挑戦する(選んだ札を捨てる)`,
           (gs) => callbacks.onGuardEscape(gs, payPick),

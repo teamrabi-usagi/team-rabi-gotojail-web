@@ -2,7 +2,7 @@
  * ver12(3つの山札)のルール。純粋TS、DOM非依存。GameStateV12 を直接書き換える関数群。ルール全文は 2026-12-25 時点のオーナー案。
  *
  * - 山札は3つ: 軽い山(1〜6 各3枚、自分に置くと★2)・ふつうの山(7〜11 各4枚、★3)・重い山(12〜15 各6枚、★4)。計62枚。
- *   各山に「看守」札を1枚ずつ混ぜる(計3枚)。別に「看守イベント山」(①罪の上乗せ ②罪の交換 ③脱獄の企て の3枚)を回戦ごとに切っておき、
+ *   各山に「看守」札を1枚ずつ混ぜる(計3枚)。別に「看守イベント山」(①罪の上乗せ ②罪の交換 ③罪の取引 の3枚)を回戦ごとに切っておき、
  *   看守札がめくられたらイベント山の上から1枚引いてそのイベントが起きる(1回戦の中で同じイベントは重ならない)。
  * - 回戦の準備: 各山から1枚ずつ配って手札3枚(本人には見えない。並べ替えない)。
  * - 手番(時計回り): 「止める」か「好きな山から1枚引く」。引いた札は次の2つから選ぶ(捨てることはできない)。
@@ -15,11 +15,12 @@
  *   渡せる相手がいなければ、自分の場に置くしかない。
  * - スタートプレイヤー: その回戦で最初にアウトした人が次の回戦のスタート。アウトした人がいなければ順番に交代(仮決め)。
  * - 看守のイベントで、引いた人の手番は終わる(止めた人は参加しない)。
- *   ① 罪の上乗せ: 場の札を捨てずに誰でも参加できる(アウトした人も)。好きな山から1枚引いて見て、表にする(自分の場に置く)か捨てるかを選ぶ。
- *      参加者全員が1枚ずつ引いて自分だけ見て、せーので表にする人が一斉にオープン(捨てる人は伏せたまま捨てる)。
- *      表にしてセーフなら、その札の★に加えて★1。アウトした人は表にしてセーフなら★1だけ記録(札は捨てる)。
+ *   ① 罪の上乗せ: 場の札を払わずに誰でも参加できる(アウトした人も)。参加者は好きな山から1枚引くが自分も見ず、せーので全員一斉にオープン。
+ *      セーフなら自分の場に置いて札の★+1、自分の手札か自分の場(縦)と同じ数字ならアウト。
+ *      アウトした人は、手札と違えば★1だけ記録(札は捨てる)。(2026-12-25 オーナー決定。「表にするか捨てるか」の選択はなくした)
+ *      ①は何も払わないので場の数字が減らずアウトしやすく、②は場の札を1枚捨てる分アウトしにくい。
  *   ② 罪の交換: 参加したい人(場に札がある人)は場の札を1枚捨て、好きな山から1枚引いて中身を見ずに必ず自分の場に置く(同じ数字ならアウト)。
- *   ③ 脱獄の企て: 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
+ *   ③ 罪の取引(旧名: 脱獄の企て): 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
  * - アウト: その回戦の★を全部失う。アウトした人(手錠付き)だけ、手札の数字を2つ当てれば手錠が外れる。外れても罰なし。
  * - 全員が止めるかアウトしたら回戦終了。山札が全部尽きても終了。3回戦、3回戦だけ★×2(4〜6人。2〜3人は全回戦×1)。
  *   最終点＝1回戦＋2回戦＋3回戦×2＋(手錠が外れていれば★7、倍にしない)。一番多い人が勝ち。
@@ -91,7 +92,7 @@ export type V12GuardKind = 'add' | 'swap' | 'escape';
 export const V12_GUARD_LABELS: Readonly<Record<V12GuardKind, string>> = {
   add: '① 罪の上乗せ',
   swap: '② 罪の交換',
-  escape: '③ 脱獄の企て',
+  escape: '③ 罪の取引',
 };
 
 export interface V12Card {
@@ -667,15 +668,14 @@ function checkGuard(state: GameStateV12, playerId: string, kind: V12GuardKind): 
 }
 
 /**
- * ①罪の上乗せ: deck=null は参加しない。deck を選ぶと(場の札は捨てずに)その山から1枚引く(本人にだけ見える)。
- * そのあと guardKeepV12 で「表にする/捨てる」を選ぶ。
+ * ①罪の上乗せ: deck=null は参加しない。deck を選ぶと(場の札は払わずに)その山から引くことを表明する。
+ * 札は全員がそろってから引いて、せーので一斉にオープンする(本人にも先には見せない)。
  */
 export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12DeckId | null): V12Result {
   const bad = checkGuard(state, playerId, 'add');
   if (bad !== null) return bad;
   const g = state.guard!;
   const ch = g.choices[playerId]!;
-  if (ch.drawn !== null) return fail('ALREADY', 'もう引きました。表にするか捨てるかを選んでください');
   if (deck === null) {
     g.doneIds.push(playerId);
     maybeResolveGuard(state);
@@ -683,18 +683,7 @@ export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12
   }
   if (!isV12DeckId(deck) || !hasNumberCard(state, deck) || state.players[playerId]!.blockedDeck === deck) return fail('INVALID_DECK', 'その山からは引けません');
   ch.deck = deck;
-  ch.drawn = drawNumber(state, deck);
-  return { ok: true };
-}
-
-/** ①罪の上乗せ: 引いた札を表にする(keep=true、自分の場に置く)か捨てる。 */
-export function guardKeepV12(state: GameStateV12, playerId: string, keep: boolean): V12Result {
-  const bad = checkGuard(state, playerId, 'add');
-  if (bad !== null) return bad;
-  const ch = state.guard!.choices[playerId]!;
-  if (ch.drawn === null) return fail('NO_CARD', '先に山を選んで引いてください');
-  ch.kept = keep === true;
-  state.guard!.doneIds.push(playerId);
+  g.doneIds.push(playerId);
   maybeResolveGuard(state);
   return { ok: true };
 }
@@ -715,7 +704,7 @@ export function guardSwapV12(state: GameStateV12, playerId: string, deck: V12Dec
   return { ok: true };
 }
 
-/** ③脱獄の企て: guess=null は参加しない。数字を2つ言うと、場の札を1枚捨てて(payCardId、省略すると★が一番低い札)挑戦する。 */
+/** ③罪の取引: guess=null は参加しない。数字を2つ言うと、場の札を1枚捨てて(payCardId、省略すると★が一番低い札)挑戦する。 */
 export function guardEscapeV12(state: GameStateV12, playerId: string, guess: readonly number[] | null, payCardId: number | null = null): V12Result {
   const bad = checkGuard(state, playerId, 'escape');
   if (bad !== null) return bad;
@@ -740,27 +729,28 @@ function maybeResolveGuard(state: GameStateV12): void {
     const ch = g.choices[id]!;
     const base = { playerId: id, joined: false, paid: null, deck: null, drawn: null, kept: null, guess: null, lostYears: 0 };
     if (g.kind === 'add') {
-      if (ch.drawn === null) {
-        results.push({ ...base, joined: ch.deck !== null, paid: ch.paid, deck: ch.deck, outcome: ch.deck === null ? 'pass' : 'nothing' });
+      if (ch.deck === null) {
+        results.push({ ...base, outcome: 'pass' });
         continue;
       }
-      const common = { ...base, joined: true, paid: ch.paid, deck: ch.deck, drawn: ch.drawn, kept: ch.kept };
-      if (ch.kept !== true) {
-        state.discard.push(ch.drawn);
-        results.push({ ...common, outcome: 'discarded' });
+      // せーので一斉にオープン(ここで初めて引く)。
+      const drawn = drawNumber(state, ch.deck);
+      const common = { ...base, joined: true, deck: ch.deck, drawn, kept: true };
+      if (drawn === null) {
+        results.push({ ...common, outcome: 'nothing' });
       } else if (p.status === 'out') {
         // アウト中の人: 札は捨てる。手札と同じ数字でなければ★1(この回戦の点として残る)。
-        state.discard.push(ch.drawn);
-        const miss = p.hand.some((c) => c.number === ch.drawn!.number);
+        state.discard.push(drawn);
+        const miss = p.hand.some((c) => c.number === drawn.number);
         if (!miss) p.outBonus += V12_ADD_BONUS;
         results.push({ ...common, outcome: miss ? 'outMiss' : 'outBonus' });
-      } else if (v12Clashes(p, ch.drawn.number) && tryPardon(state, p, ch.drawn)) {
+      } else if (v12Clashes(p, drawn.number) && tryPardon(state, p, drawn)) {
         results.push({ ...common, outcome: 'pardoned' });
-      } else if (v12Clashes(p, ch.drawn.number)) {
-        state.discard.push(ch.drawn);
+      } else if (v12Clashes(p, drawn.number)) {
+        state.discard.push(drawn);
         results.push({ ...common, outcome: 'out', lostYears: bust(state, p) });
       } else {
-        p.field.push({ card: ch.drawn, fromId: null, bonus: V12_ADD_BONUS });
+        p.field.push({ card: drawn, fromId: null, bonus: V12_ADD_BONUS });
         results.push({ ...common, outcome: 'safe' });
       }
     } else if (g.kind === 'swap') {
