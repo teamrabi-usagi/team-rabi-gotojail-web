@@ -1610,3 +1610,6 @@ tr.v10-ref-g4 td:first-child { border-left: 6px solid #9a6fd6; }
   display: inline-block;
   font-weight: bold;
 }
+.v12-pay { margin: 4px 0 8px; }
+.v12-pay-card { cursor: pointer; }
+.v12-pay-card--on .v12-card { outline: 3px solid var(--color-danger); }

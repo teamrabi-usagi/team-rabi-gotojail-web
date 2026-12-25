@@ -196,20 +196,20 @@ export class GameManager {
     return this.v12Op(room, (s) => challengeV12(s, playerId, guess));
   }
 
-  guardAddV12(room: Room, playerId: string, deck: V12DeckId | null): StoreResult<null> {
-    return this.v12Op(room, (s) => guardAddJoinV12(s, playerId, deck));
+  guardAddV12(room: Room, playerId: string, deck: V12DeckId | null, payCardId: number | null = null): StoreResult<null> {
+    return this.v12Op(room, (s) => guardAddJoinV12(s, playerId, deck, payCardId));
   }
 
   guardKeepV12(room: Room, playerId: string, keep: boolean): StoreResult<null> {
     return this.v12Op(room, (s) => guardKeepV12(s, playerId, keep));
   }
 
-  guardSwapV12(room: Room, playerId: string, deck: V12DeckId | null): StoreResult<null> {
-    return this.v12Op(room, (s) => guardSwapV12(s, playerId, deck));
+  guardSwapV12(room: Room, playerId: string, deck: V12DeckId | null, payCardId: number | null = null): StoreResult<null> {
+    return this.v12Op(room, (s) => guardSwapV12(s, playerId, deck, payCardId));
   }
 
-  guardEscapeV12(room: Room, playerId: string, guess: readonly number[] | null): StoreResult<null> {
-    return this.v12Op(room, (s) => guardEscapeV12(s, playerId, guess));
+  guardEscapeV12(room: Room, playerId: string, guess: readonly number[] | null, payCardId: number | null = null): StoreResult<null> {
+    return this.v12Op(room, (s) => guardEscapeV12(s, playerId, guess, payCardId));
   }
 
   getV11Game(code: string): GameStateV11 | undefined {

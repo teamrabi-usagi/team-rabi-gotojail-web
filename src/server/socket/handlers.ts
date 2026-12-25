@@ -261,6 +261,7 @@ export function registerSocketHandlers(
     // ver12: 同じ作法。
     const badDeck = { ok: false as const, code: 'INVALID_DECK', message: '山を選んでください' };
     const guessOf = (g: unknown): number[] | null => (Array.isArray(g) ? g.map(Number) : null);
+    const payOf = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) ? v : null);
     socket.on('v12:draw', (payload) =>
       void onV7((room, id) => (isV12DeckId(payload?.deck) ? gameManager.drawV12(room, id, payload.deck) : badDeck))(),
     );
@@ -270,13 +271,13 @@ export function registerSocketHandlers(
     socket.on('v12:stop', () => void onV7((room, id) => gameManager.stopV12(room, id))());
     socket.on('v12:challenge', (payload) => void onV7((room, id) => gameManager.challengeV12(room, id, guessOf(payload?.guess)))());
     socket.on('v12:guardAdd', (payload) =>
-      void onV7((room, id) => gameManager.guardAddV12(room, id, isV12DeckId(payload?.deck) ? payload.deck : null))(),
+      void onV7((room, id) => gameManager.guardAddV12(room, id, isV12DeckId(payload?.deck) ? payload.deck : null, payOf(payload?.payCardId)))(),
     );
     socket.on('v12:guardKeep', (payload) => void onV7((room, id) => gameManager.guardKeepV12(room, id, payload?.keep === true))());
     socket.on('v12:guardSwap', (payload) =>
-      void onV7((room, id) => gameManager.guardSwapV12(room, id, isV12DeckId(payload?.deck) ? payload.deck : null))(),
+      void onV7((room, id) => gameManager.guardSwapV12(room, id, isV12DeckId(payload?.deck) ? payload.deck : null, payOf(payload?.payCardId)))(),
     );
-    socket.on('v12:guardEscape', (payload) => void onV7((room, id) => gameManager.guardEscapeV12(room, id, guessOf(payload?.guess)))());
+    socket.on('v12:guardEscape', (payload) => void onV7((room, id) => gameManager.guardEscapeV12(room, id, guessOf(payload?.guess), payOf(payload?.payCardId)))());
     socket.on('v11:draw', () => void onV7((room, id) => gameManager.drawV11(room, id))());
     socket.on('v11:place', (payload) =>
       void onV7((room, id) => gameManager.placeV11(room, id, typeof payload?.toId === 'string' ? payload.toId : null))(),

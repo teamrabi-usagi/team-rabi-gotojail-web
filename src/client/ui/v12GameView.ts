@@ -38,10 +38,10 @@ export interface V12Callbacks {
   readonly onPlace: (toId: string | null) => void;
   readonly onStop: () => void;
   readonly onChallenge: (guess: number[] | null) => void;
-  readonly onGuardAdd: (deck: V12DeckId | null) => void;
+  readonly onGuardAdd: (deck: V12DeckId | null, payCardId: number | null) => void;
   readonly onGuardKeep: (keep: boolean) => void;
-  readonly onGuardSwap: (deck: V12DeckId | null) => void;
-  readonly onGuardEscape: (guess: number[] | null) => void;
+  readonly onGuardSwap: (deck: V12DeckId | null, payCardId: number | null) => void;
+  readonly onGuardEscape: (guess: number[] | null, payCardId: number | null) => void;
   readonly onRead: () => void;
   readonly onNextGameReady: () => void;
   readonly onSend: (text: string) => void;
@@ -53,10 +53,40 @@ export interface V12Context {
 }
 
 const GUARD_HELP: Readonly<Record<V12GuardKind, string>> = {
-  add: `参加したい人は場の★が一番低い札を1枚払い、好きな山から1枚引いて「表にする(自分の場に置く)」か「捨てる」を選ぶ。表にしてアウトにならなければ、その札の★に加えて★${V12_ADD_BONUS}。場に札がない人は参加できない。アウトした人は払わずに参加でき、表にして手札と同じ数字でなければ★${V12_ADD_BONUS}(札は捨てる)。`,
-  swap: '全員、場の★が一番低い札を1枚捨て、好きな山から1枚引いて中身を見ずに自分の場に置く(同じ数字ならアウト)。場に札がない人は引くだけ。',
-  escape: '手錠が付いていて場に札がある人は、場の★が一番低い札を1枚払って、自分の手札の数字を2つ言える。2つとも当たれば手錠が外れる。',
+  add: `🃏 場の札を1枚選んで捨てて参加 → 好きな山から1枚引き、表にする(セーフなら★+${V12_ADD_BONUS})か捨てる。アウト中の人は捨てずに参加(手札と違えば★${V12_ADD_BONUS})。`,
+  swap: '🔄 全員、場の札を1枚選んで捨て → 好きな山から1枚引いて、中身を見ずに自分の場へ(かぶればアウト)。場が空なら引くだけ。',
+  escape: '🔓 場の札を1枚選んで捨てて参加 → 手札の数字を2つ言い、2つとも当たれば手錠が外れる。',
 };
+
+/** 看守イベントで捨てる場の札(本人が選ぶ。未選択なら★が一番低い札)。 */
+let payPick: number | null = null;
+let payPickKey = '';
+
+/** 場の札から捨てる1枚を選ぶ部品。場が空なら null。 */
+function payPicker(view: V12View, key: string): HTMLElement | null {
+  const me = view.players.find((p) => p.playerId === view.viewerPlayerId);
+  if (me === undefined || me.field.length === 0) return null;
+  if (key !== payPickKey || !me.field.some((f) => f.card.id === payPick)) {
+    payPickKey = key;
+    // 最初は★が一番低い札を選んでおく。
+    payPick = [...me.field].sort((a, b) => v12FieldValue(a) - v12FieldValue(b))[0]!.card.id;
+  }
+  const box = el('div', 'v12-pay');
+  box.appendChild(el('div', 'v10-small', '捨てる場の札を選ぶ:'));
+  const row = el('div', 'v10-card-row');
+  for (const f of me.field) {
+    const c = cardEl(f.card, { received: f.fromId !== null, bonus: f.bonus, note: `★${v12FieldValue(f)}${payPick === f.card.id ? ' ✔捨てる' : ''}` });
+    c.classList.add('v12-pay-card');
+    if (payPick === f.card.id) c.classList.add('v12-pay-card--on');
+    c.addEventListener('click', () => {
+      payPick = f.card.id;
+      rerender?.();
+    });
+    row.appendChild(c);
+  }
+  box.appendChild(row);
+  return box;
+}
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -354,9 +384,11 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
     if (g.kind === 'add') {
       const drawn = g.mine?.drawn ?? null;
       if (drawn === null) {
-        panel.appendChild(deckButtons(view, (d) => `参加: ${deckLabel(d)}から引く`, (d) => callbacks.onGuardAdd(d)));
+        const picker = payPicker(view, `add:${view.roundNo}:${view.events.length}`);
+        if (picker !== null) panel.appendChild(picker);
+        panel.appendChild(deckButtons(view, (d) => `参加: ${deckLabel(d)}から引く`, (d) => callbacks.onGuardAdd(d, picker !== null ? payPick : null)));
         const pass = el('button', 'secondary', '参加しない');
-        pass.addEventListener('click', () => callbacks.onGuardAdd(null));
+        pass.addEventListener('click', () => callbacks.onGuardAdd(null, null));
         panel.appendChild(pass);
       } else {
         const row = el('div', 'v11-pending');
@@ -373,22 +405,26 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
     } else if (g.kind === 'swap') {
       const myBlocked = view.players.find((p) => p.playerId === me)?.blockedDeck ?? null;
       const any = V12_DECK_IDS.some((d) => view.deckCounts[d] > 0 && d !== myBlocked);
-      if (any) panel.appendChild(deckButtons(view, (d) => `${deckLabel(d)}から引いて場に置く`, (d) => callbacks.onGuardSwap(d)));
+      const picker = payPicker(view, `swap:${view.roundNo}:${view.events.length}`);
+      if (picker !== null) panel.appendChild(picker);
+      if (any) panel.appendChild(deckButtons(view, (d) => `${deckLabel(d)}から引いて場に置く`, (d) => callbacks.onGuardSwap(d, picker !== null ? payPick : null)));
       else {
         const b = el('button', '', '引ける山がない(場の札を捨てるだけ)');
-        b.addEventListener('click', () => callbacks.onGuardSwap(null));
+        b.addEventListener('click', () => callbacks.onGuardSwap(null, picker !== null ? payPick : null));
         panel.appendChild(b);
       }
     } else {
+      const picker = payPicker(view, `escape:${view.roundNo}:${view.events.length}`);
+      if (picker !== null) panel.appendChild(picker);
       panel.appendChild(
         guessPicker(
           view,
           `escape:${view.roundNo}:${view.events.length}`,
           '🔓 脱獄の企て: 手札の数字を2つ',
-          '場の★が一番低い札を1枚払って挑戦します。2つとも手札にあれば手錠が外れます。',
-          (gs) => `「${gs.join('・') || '…'}」で挑戦する(場の札を1枚払う)`,
-          (gs) => callbacks.onGuardEscape(gs),
-          () => callbacks.onGuardEscape(null),
+          '選んだ場の札を1枚捨てて挑戦します。2つとも手札にあれば手錠が外れます。',
+          (gs) => `「${gs.join('・') || '…'}」で挑戦する(選んだ札を捨てる)`,
+          (gs) => callbacks.onGuardEscape(gs, payPick),
+          () => callbacks.onGuardEscape(null, null),
           '参加しない',
         ),
       );

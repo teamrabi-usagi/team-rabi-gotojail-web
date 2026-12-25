@@ -30,7 +30,8 @@
  *   (看守イベント①②でも選べない)。引ける山が無くなったら止めるしかない。看守イベントで置いたときも見逃しを使う(仮決め)。
  *
  * 2026-12-25 オーナー決定で、「自分だけ知っている札」と「特殊アウト」はなくした。
- * 仮決め(Web版): 払う札は場で★が一番低い札(自動)。看守のイベント中に引いた看守札はそのまま捨てて引き直す。
+ * 看守イベントは3つとも「場の札を1枚捨てる」(どの札かは本人が選ぶ。縦の札も横向きの札も。2026-12-25 オーナー決定)。
+ * 仮決め(Web版): CPU は★が一番低い札を捨てる。看守のイベント中に引いた看守札はそのまま捨てて引き直す。
  * 看守のイベントの結果は全員が決め終わってからまとめて見せる。言い当ては2つの数字を選ぶ(同じ数字は個数で数える)。
  */
 
@@ -194,7 +195,10 @@ export interface V12GuardPending {
   /** 選び終わった人。 */
   doneIds: string[];
   /** 各自の選び(本人にだけ見せる)。 */
-  choices: Record<string, { deck: V12DeckId | null; paid: V12Card | null; drawn: V12Card | null; kept: boolean | null; guess: number[] | null }>;
+  choices: Record<
+    string,
+    { deck: V12DeckId | null; paid: V12Card | null; drawn: V12Card | null; kept: boolean | null; guess: number[] | null; payCardId: number | null }
+  >;
 }
 
 export type V12Phase = 'round_active' | 'guard' | 'round_end' | 'game_end';
@@ -592,7 +596,7 @@ export function v12GuardEligible(state: GameStateV12, kind: V12GuardKind): strin
 function startGuard(state: GameStateV12, drawerId: string, kind: V12GuardKind, deck: V12DeckId): void {
   const eligibleIds = v12GuardEligible(state, kind);
   state.guard = { kind, drawerId, deck, eligibleIds, doneIds: [], choices: {} };
-  for (const id of eligibleIds) state.guard.choices[id] = { deck: null, paid: null, drawn: null, kept: null, guess: null };
+  for (const id of eligibleIds) state.guard.choices[id] = { deck: null, paid: null, drawn: null, kept: null, guess: null, payCardId: null };
   state.phase = 'guard';
   maybeResolveGuard(state);
 }
@@ -635,12 +639,20 @@ function anyNumberCard(state: GameStateV12): boolean {
   return V12_DECK_IDS.some((d) => hasNumberCard(state, d));
 }
 
-function payLowest(p: V12PlayerState, state: GameStateV12): V12Card | null {
-  const i = v12LowestFieldIndex(p);
+/** 場の札を1枚捨てる(看守イベント3つ共通)。payCardId で本人が選んだ札、null なら★が一番低い札。場が空なら null。 */
+function payField(p: V12PlayerState, state: GameStateV12, payCardId: number | null): V12Card | null {
+  const chosen = payCardId === null ? -1 : p.field.findIndex((f) => f.card.id === payCardId);
+  const i = chosen >= 0 ? chosen : v12LowestFieldIndex(p);
   if (i < 0) return null;
   const [paid] = p.field.splice(i, 1);
   state.discard.push(paid!.card);
   return paid!.card;
+}
+
+/** 選んだ捨て札が本人の場にあるか(null は「★が一番低い札」)。 */
+function checkPay(state: GameStateV12, playerId: string, payCardId: number | null | undefined): V12Result | null {
+  if (payCardId === null || payCardId === undefined) return null;
+  return state.players[playerId]!.field.some((f) => f.card.id === payCardId) ? null : fail('INVALID_PAY', 'その札は場にありません');
 }
 
 function checkGuard(state: GameStateV12, playerId: string, kind: V12GuardKind): V12Result | null {
@@ -652,10 +664,10 @@ function checkGuard(state: GameStateV12, playerId: string, kind: V12GuardKind): 
 }
 
 /**
- * ①罪の上乗せ: deck=null は参加しない。deck を選ぶと場の★が一番低い札を払って、その山から1枚引く(本人にだけ見える)。
+ * ①罪の上乗せ: deck=null は参加しない。deck を選ぶと場の札を1枚捨てて(payCardId、省略すると★が一番低い札)、その山から1枚引く(本人にだけ見える)。
  * そのあと guardKeepV12 で「表にする/捨てる」を選ぶ。
  */
-export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12DeckId | null): V12Result {
+export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12DeckId | null, payCardId: number | null = null): V12Result {
   const bad = checkGuard(state, playerId, 'add');
   if (bad !== null) return bad;
   const g = state.guard!;
@@ -667,8 +679,10 @@ export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12
     return { ok: true };
   }
   if (!isV12DeckId(deck) || !hasNumberCard(state, deck) || state.players[playerId]!.blockedDeck === deck) return fail('INVALID_DECK', 'その山からは引けません');
+  const badPay = checkPay(state, playerId, payCardId);
+  if (badPay !== null) return badPay;
   ch.deck = deck;
-  ch.paid = payLowest(state.players[playerId]!, state);
+  ch.paid = payField(state.players[playerId]!, state, payCardId);
   ch.drawn = drawNumber(state, deck);
   return { ok: true };
 }
@@ -685,10 +699,12 @@ export function guardKeepV12(state: GameStateV12, playerId: string, keep: boolea
   return { ok: true };
 }
 
-/** ②罪の交換: 引く山を選ぶ(山札が全部無いときだけ deck=null)。 */
-export function guardSwapV12(state: GameStateV12, playerId: string, deck: V12DeckId | null): V12Result {
+/** ②罪の交換: 捨てる場の札(payCardId、省略すると★が一番低い札)と引く山を選ぶ(山札が全部無いときだけ deck=null)。 */
+export function guardSwapV12(state: GameStateV12, playerId: string, deck: V12DeckId | null, payCardId: number | null = null): V12Result {
   const bad = checkGuard(state, playerId, 'swap');
   if (bad !== null) return bad;
+  const badPay = checkPay(state, playerId, payCardId);
+  if (badPay !== null) return badPay;
   if (deck === null) {
     const blocked = state.players[playerId]!.blockedDeck;
     if (V12_DECK_IDS.some((d) => d !== blocked && hasNumberCard(state, d))) return fail('INVALID_DECK', '引く山を選んでください');
@@ -696,17 +712,21 @@ export function guardSwapV12(state: GameStateV12, playerId: string, deck: V12Dec
     return fail('INVALID_DECK', 'その山からは引けません');
   }
   state.guard!.choices[playerId]!.deck = deck;
+  state.guard!.choices[playerId]!.payCardId = payCardId;
   state.guard!.doneIds.push(playerId);
   maybeResolveGuard(state);
   return { ok: true };
 }
 
-/** ③脱獄の企て: guess=null は参加しない。数字を2つ言うと、場の★が一番低い札を払って挑戦する。 */
-export function guardEscapeV12(state: GameStateV12, playerId: string, guess: readonly number[] | null): V12Result {
+/** ③脱獄の企て: guess=null は参加しない。数字を2つ言うと、場の札を1枚捨てて(payCardId、省略すると★が一番低い札)挑戦する。 */
+export function guardEscapeV12(state: GameStateV12, playerId: string, guess: readonly number[] | null, payCardId: number | null = null): V12Result {
   const bad = checkGuard(state, playerId, 'escape');
   if (bad !== null) return bad;
+  const badPay = checkPay(state, playerId, payCardId);
+  if (badPay !== null) return badPay;
   if (guess !== null && !validGuess(guess)) return fail('INVALID_GUESS', `${V12_MIN_NUMBER}〜${V12_MAX_NUMBER}の数字を${V12_GUESS_SIZE}つ選んでください`);
   state.guard!.choices[playerId]!.guess = guess === null ? null : [...guess];
+  state.guard!.choices[playerId]!.payCardId = payCardId;
   state.guard!.doneIds.push(playerId);
   maybeResolveGuard(state);
   return { ok: true };
@@ -747,7 +767,7 @@ function maybeResolveGuard(state: GameStateV12): void {
         results.push({ ...common, outcome: 'safe' });
       }
     } else if (g.kind === 'swap') {
-      const paid = payLowest(p, state);
+      const paid = payField(p, state, ch.payCardId);
       const drawn = ch.deck === null ? null : drawNumber(state, ch.deck);
       const common = { ...base, joined: true, paid, deck: ch.deck, drawn };
       if (drawn === null) {
@@ -766,7 +786,7 @@ function maybeResolveGuard(state: GameStateV12): void {
         results.push({ ...base, outcome: 'pass' });
         continue;
       }
-      const paid = payLowest(p, state);
+      const paid = payField(p, state, ch.payCardId);
       const success = v12GuessHits(p.hand, ch.guess);
       if (success) p.handcuffed = false;
       results.push({ ...base, joined: true, paid, guess: ch.guess, outcome: success ? 'escaped' : 'failed' });

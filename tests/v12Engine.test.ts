@@ -297,6 +297,46 @@ describe('ver12 guards (guard card → draw from the event deck)', () => {
   });
 });
 
+describe('ver12 guard events: you choose which field card to discard', () => {
+  it('① add / ② swap / ③ escape each discard the field card the player picks (upright or sideways); an unknown card is refused', () => {
+    const add = started(['a', 'b', 'c']);
+    setup(add, HANDS, { light: [guardCard('light')], heavy: [card(15), card(14)] }, ['add']);
+    const high = card(11);
+    const side = card(10);
+    add.players.a!.field = [{ card: card(5), fromId: null, bonus: 0 }, { card: high, fromId: null, bonus: 0 }];
+    add.players.b!.field = [{ card: side, fromId: 'c', bonus: 0 }, { card: card(9), fromId: null, bonus: 0 }];
+    drawV12(add, 'a', 'light');
+    expect(guardAddJoinV12(add, 'a', 'heavy', 99999)).toMatchObject({ ok: false, code: 'INVALID_PAY' });
+    expect(guardAddJoinV12(add, 'a', 'heavy', high.id).ok).toBe(true); // ★3 の11 を選んで捨てる(一番低い札ではない)
+    expect(add.players.a!.field.map((f) => f.card.number)).toEqual([5]);
+    guardKeepV12(add, 'a', false);
+    expect(guardAddJoinV12(add, 'b', 'heavy', side.id).ok).toBe(true); // 横向きの札も選べる
+    guardKeepV12(add, 'b', false);
+    expect(add.lastGuard!.results.map((r) => r.paid?.number)).toEqual([11, 10]);
+
+    const swap = started(['a', 'b', 'c']);
+    setup(swap, HANDS, { light: [guardCard('light')], heavy: [card(15), card(14), card(13)], normal: [card(11), card(10)] }, ['swap']);
+    const keep = card(4);
+    const drop = card(9);
+    swap.players.a!.field = [{ card: keep, fromId: null, bonus: 0 }, { card: drop, fromId: null, bonus: 0 }];
+    drawV12(swap, 'a', 'light');
+    guardSwapV12(swap, 'a', 'normal', drop.id); // ★3 の9 を捨てる
+    guardSwapV12(swap, 'b', 'heavy');
+    guardSwapV12(swap, 'c', 'normal');
+    expect(swap.players.a!.field.map((f) => f.card.number)).toEqual([4, 10]);
+    expect(swap.lastGuard!.results[0]!.paid?.number).toBe(9);
+
+    const esc = started(['a', 'b', 'c']);
+    setup(esc, HANDS, { normal: [card(10), guardCard('normal')] }, ['escape']);
+    const pay = card(14);
+    esc.players.a!.field = [{ card: card(5), fromId: null, bonus: 0 }, { card: pay, fromId: null, bonus: 0 }];
+    drawV12(esc, 'a', 'normal');
+    expect(guardEscapeV12(esc, 'a', [7, 1], pay.id).ok).toBe(true);
+    expect(esc.players.a!.field.map((f) => f.card.number)).toEqual([5]);
+    expect(esc.players.a!.handcuffed).toBe(false);
+  });
+});
+
 describe('ver12 pardon (2-3 players)', () => {
   it('2 players can play; the first out of a round is pardoned (card discarded, turn ends, that deck is blocked), the second is an out', () => {
     const state = started(['a', 'b']);
