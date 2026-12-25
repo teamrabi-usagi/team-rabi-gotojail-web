@@ -3,7 +3,7 @@
  * - 3つの山札の残り枚数、他の人の手札(自分のは裏)、各自の場(渡された札は横向き。アウトの原因にならない)。
  * - 手番: 「止める」か「好きな山から1枚引く」。引いたら「自分の場に置く」か「○○に山分け」(捨てられない)。
  * - 看守札: 「看守が来た!」→ 看守イベント山から引いたイベントを全員に出す。①③の参加・①の表にする/捨てる・②の山は各自が選ぶ。
- *   ①はアウトした人も払わずに参加できる。結果は全員にまとめて見せる。
+ *   ①は場の札を捨てずに誰でも(アウトした人も)参加できる。②③は場の札を1枚選んで捨てて参加。結果は全員にまとめて見せる。
  * - 言い当て(アウトした人): 数字を2つ選ぶ。手錠が外れた人は「★7」。3回戦は★×2。
  */
 
@@ -38,7 +38,7 @@ export interface V12Callbacks {
   readonly onPlace: (toId: string | null) => void;
   readonly onStop: () => void;
   readonly onChallenge: (guess: number[] | null) => void;
-  readonly onGuardAdd: (deck: V12DeckId | null, payCardId: number | null) => void;
+  readonly onGuardAdd: (deck: V12DeckId | null) => void;
   readonly onGuardKeep: (keep: boolean) => void;
   readonly onGuardSwap: (deck: V12DeckId | null, payCardId: number | null) => void;
   readonly onGuardEscape: (guess: number[] | null, payCardId: number | null) => void;
@@ -53,7 +53,7 @@ export interface V12Context {
 }
 
 const GUARD_HELP: Readonly<Record<V12GuardKind, string>> = {
-  add: `🃏 場の札を1枚選んで捨てて参加 → 好きな山から1枚引き、表にする(セーフなら★+${V12_ADD_BONUS})か捨てる。アウト中の人は捨てずに参加(手札と違えば★${V12_ADD_BONUS})。`,
+  add: `🃏 誰でも参加(場の札は捨てない) → 好きな山から1枚引いて見て、表にする(セーフなら札の★+${V12_ADD_BONUS}。アウト中の人は★${V12_ADD_BONUS}だけ)か捨てる。`,
   swap: '🔄 場の札を1枚選んで捨てて参加 → 好きな山から1枚引いて、中身を見ずに必ず自分の場へ(かぶればアウト)。',
   escape: '🔓 場の札を1枚選んで捨てて参加 → 手札の数字を2つ言い、2つとも当たれば手錠が外れる。',
 };
@@ -384,15 +384,13 @@ function guardPanel(view: V12View, ctx: V12Context, callbacks: V12Callbacks): HT
     if (g.kind === 'add') {
       const drawn = g.mine?.drawn ?? null;
       if (drawn === null) {
-        const picker = payPicker(view, `add:${view.roundNo}:${view.events.length}`);
-        if (picker !== null) panel.appendChild(picker);
-        panel.appendChild(deckButtons(view, (d) => `参加: ${deckLabel(d)}から引く`, (d) => callbacks.onGuardAdd(d, picker !== null ? payPick : null)));
+        panel.appendChild(deckButtons(view, (d) => `参加: ${deckLabel(d)}から引く`, (d) => callbacks.onGuardAdd(d)));
         const pass = el('button', 'secondary', '参加しない');
-        pass.addEventListener('click', () => callbacks.onGuardAdd(null, null));
+        pass.addEventListener('click', () => callbacks.onGuardAdd(null));
         panel.appendChild(pass);
       } else {
         const row = el('div', 'v11-pending');
-        row.appendChild(cardEl(drawn, { size: 'big', note: g.mine?.paid ? `払った札: ${g.mine.paid.number}` : '' }));
+        row.appendChild(cardEl(drawn, { size: 'big' }));
         const opts = el('div', 'v11-place-options');
         const keep = el('button', '', `表にする(自分の場へ。セーフなら★${drawn.stars}+${V12_ADD_BONUS})`);
         keep.addEventListener('click', () => callbacks.onGuardKeep(true));

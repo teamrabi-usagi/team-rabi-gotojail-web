@@ -14,10 +14,9 @@
  *       Web版はルール層で渡せないようにしている)
  *   渡せる相手がいなければ、自分の場に置くしかない。
  * - スタートプレイヤー: その回戦で最初にアウトした人が次の回戦のスタート。アウトした人がいなければ順番に交代(仮決め)。
- * - 看守のイベントで、引いた人の手番は終わる(対象はまだ止めていない人。①はアウトした人も参加できる)。
- *   ① 罪の上乗せ: 場に札がある人は、1枚払って参加できる。好きな山から1枚引き、表にする(自分の場に置く)か捨てるかを選ぶ。
- *      表にしてアウトにならなければ、その札の★に加えて★2。
- *      アウトした人は払わずに参加でき、表にして手札と同じ数字でなければ★2(札は捨てる)。同じなら何も起きない(仮決め)。
+ * - 看守のイベントで、引いた人の手番は終わる(止めた人は参加しない)。
+ *   ① 罪の上乗せ: 場の札を捨てずに誰でも参加できる(アウトした人も)。好きな山から1枚引いて見て、表にする(自分の場に置く)か捨てるかを選ぶ。
+ *      表にしてセーフなら、その札の★に加えて★2。アウトした人は表にしてセーフなら★2だけ記録(札は捨てる)。
  *   ② 罪の交換: 参加したい人(場に札がある人)は場の札を1枚捨て、好きな山から1枚引いて中身を見ずに必ず自分の場に置く(同じ数字ならアウト)。
  *   ③ 脱獄の企て: 手錠付きで場に札がある人は、1枚払って参加できる。手札の数字を2つ当てれば手錠が外れる。
  * - アウト: その回戦の★を全部失う。アウトした人(手錠付き)だけ、手札の数字を2つ当てれば手錠が外れる。外れても罰なし。
@@ -30,7 +29,7 @@
  *   (看守イベント①②でも選べない)。引ける山が無くなったら止めるしかない。看守イベントで置いたときも見逃しを使う(仮決め)。
  *
  * 2026-12-25 オーナー決定で、「自分だけ知っている札」と「特殊アウト」はなくした。
- * 看守イベントは3つとも「場の札を1枚捨てる」(どの札かは本人が選ぶ。縦の札も横向きの札も。2026-12-25 オーナー決定)。
+ * 看守イベント②③は「場の札を1枚捨てて参加」(どの札かは本人が選ぶ。縦の札も横向きの札も)。①は捨てずに参加(2026-12-25 オーナー決定)。
  * 仮決め(Web版): CPU は★が一番低い札を捨てる。看守のイベント中に引いた看守札はそのまま捨てて引き直す。
  * 看守のイベントの結果は全員が決め終わってからまとめて見せる。言い当ては2つの数字を選ぶ(同じ数字は個数で数える)。
  */
@@ -585,9 +584,10 @@ export function v12GuardEligible(state: GameStateV12, kind: V12GuardKind): strin
   return state.playerOrder.filter((id) => {
     const p = state.players[id]!;
     // ①罪の上乗せは、アウトした人も払わずに参加できる(待ち時間対策、仮決め)。
-    if (kind === 'add' && p.status === 'out') return true;
+    // ①罪の上乗せは、止めていない人なら誰でも(アウトした人も)参加できる。
+    if (kind === 'add') return p.status !== 'stopped';
     if (p.status !== 'active') return false;
-    if (kind === 'add' || kind === 'swap') return p.field.length > 0;
+    if (kind === 'swap') return p.field.length > 0;
     return p.field.length > 0 && p.handcuffed;
   });
 }
@@ -663,10 +663,10 @@ function checkGuard(state: GameStateV12, playerId: string, kind: V12GuardKind): 
 }
 
 /**
- * ①罪の上乗せ: deck=null は参加しない。deck を選ぶと場の札を1枚捨てて(payCardId、省略すると★が一番低い札)、その山から1枚引く(本人にだけ見える)。
+ * ①罪の上乗せ: deck=null は参加しない。deck を選ぶと(場の札は捨てずに)その山から1枚引く(本人にだけ見える)。
  * そのあと guardKeepV12 で「表にする/捨てる」を選ぶ。
  */
-export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12DeckId | null, payCardId: number | null = null): V12Result {
+export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12DeckId | null): V12Result {
   const bad = checkGuard(state, playerId, 'add');
   if (bad !== null) return bad;
   const g = state.guard!;
@@ -678,10 +678,7 @@ export function guardAddJoinV12(state: GameStateV12, playerId: string, deck: V12
     return { ok: true };
   }
   if (!isV12DeckId(deck) || !hasNumberCard(state, deck) || state.players[playerId]!.blockedDeck === deck) return fail('INVALID_DECK', 'その山からは引けません');
-  const badPay = checkPay(state, playerId, payCardId);
-  if (badPay !== null) return badPay;
   ch.deck = deck;
-  ch.paid = payField(state.players[playerId]!, state, payCardId);
   ch.drawn = drawNumber(state, deck);
   return { ok: true };
 }

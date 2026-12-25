@@ -160,14 +160,12 @@ export function decideV12CpuAction(ctx: V12CpuContext): V12CpuAction | null {
           if (level === 'easy') return { type: 'guardKeep', keep: rng() < 0.5 };
           // アウト中の人は失うものがないので、手札と同じ数字と分かっていなければ表にする。
           if (me.status === 'out') return { type: 'guardKeep', keep: v12HandRisk(view, me, drawn.number, unseen) < 1 };
-          // 払った札はもう場に無いので、今の★(払ったあと)で見積もる。
           return { type: 'guardKeep', keep: selfValue(view, me, drawn, unseen, V12_ADD_BONUS) > 0 };
         }
         if (decks.length === 0) return { type: 'guardAddJoin', deck: null };
         if (level === 'easy') return { type: 'guardAddJoin', deck: rng() < 0.5 ? decks[Math.floor(rng() * decks.length)]! : null };
-        const d = bestDeck(view, me, unseen);
-        if (me.status === 'out') return { type: 'guardAddJoin', deck: d ?? decks[0]! };
-        return { type: 'guardAddJoin', deck: lowestFieldValue(me) <= 2 && d !== null ? d : null };
+        // 場の札を捨てずに参加でき、引いた札は見てから捨てられるので、基本は参加する。
+        return { type: 'guardAddJoin', deck: bestDeck(view, me, unseen) ?? decks[0]! };
       }
       case 'swap': {
         if (decks.length === 0) return { type: 'guardSwap', deck: null };

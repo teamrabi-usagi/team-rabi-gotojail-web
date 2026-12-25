@@ -159,7 +159,7 @@ function render(): void {
         onPlace: (toId) => socket.emit('v12:place', { toId }),
         onStop: () => socket.emit('v12:stop'),
         onChallenge: (guess) => socket.emit('v12:challenge', { guess }),
-        onGuardAdd: (deck, payCardId) => socket.emit('v12:guardAdd', { deck, payCardId }),
+        onGuardAdd: (deck) => socket.emit('v12:guardAdd', { deck }),
         onGuardKeep: (keep) => socket.emit('v12:guardKeep', { keep }),
         onGuardSwap: (deck, payCardId) => socket.emit('v12:guardSwap', { deck, payCardId }),
         onGuardEscape: (guess, payCardId) => socket.emit('v12:guardEscape', { guess, payCardId }),

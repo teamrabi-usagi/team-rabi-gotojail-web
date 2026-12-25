@@ -196,8 +196,8 @@ export class GameManager {
     return this.v12Op(room, (s) => challengeV12(s, playerId, guess));
   }
 
-  guardAddV12(room: Room, playerId: string, deck: V12DeckId | null, payCardId: number | null = null): StoreResult<null> {
-    return this.v12Op(room, (s) => guardAddJoinV12(s, playerId, deck, payCardId));
+  guardAddV12(room: Room, playerId: string, deck: V12DeckId | null): StoreResult<null> {
+    return this.v12Op(room, (s) => guardAddJoinV12(s, playerId, deck));
   }
 
   guardKeepV12(room: Room, playerId: string, keep: boolean): StoreResult<null> {
